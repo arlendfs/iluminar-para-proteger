@@ -10,6 +10,7 @@ import gzip
 import json
 import re
 import unicodedata
+from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -210,10 +211,68 @@ def projection_eligible(data: pd.DataFrame, ranking: pd.DataFrame) -> bool:
 def simulate_selected_segments(
     data: pd.DataFrame, selected_segments: pd.DataFrame, scenario_id: str,
     spacing_m: float = DEFAULT_SPACING_M, allow_exploratory_vpl: bool = True,
+    hsp: float = 4.5, height_m: float = 8.0, luminaires_per_pole: int = 1,
+    pole_layout: str = "unilateral", cost_factor: float = 1.0,
+    assumptions=None, causes=None, years_observed=None,
 ) -> dict:
     """Custos locais sempre; VPL exploratório apenas com amostra suficiente."""
     if selected_segments.empty:
         return {}
+    if scenario_id.startswith("v2_"):
+        from solar_v2 import (SCENARIOS_V2, PRICE_STATUS, PHOTOMETRY_STATUS, REDUCTIONS,
+                              scenario_cost, solar_balance, physical_screen, scenario_label, social_cashflow)
+        if scenario_id not in SCENARIOS_V2:
+            raise ValueError(f"Cenário desconhecido: {scenario_id}")
+        base = SCENARIOS_V2[scenario_id]
+        scenario_v2 = replace(base, led_w=base.led_w * luminaires_per_pole,
+                              battery_wh=base.battery_wh * luminaires_per_pole,
+                              pv_wp=base.pv_wp * luminaires_per_pole, height_m=height_m)
+        count = len(selected_segments)
+        length_m = DEFAULT_COMPRIMENTO_TRECHO_KM * 1000 * count
+        cost = scenario_cost(scenario_v2, DEFAULT_COMPRIMENTO_TRECHO_KM * 1000, spacing_m,
+                             rows=2 if pole_layout == "bilateral" else 1)
+        posts = cost["posts"] * count
+        energy = solar_balance(scenario_v2.led_w, scenario_v2.battery_wh, scenario_v2.pv_wp, hsp=hsp)
+        years = FINANCIAL_PARAMS["vida_util_anos"]
+        replacement_unit = next(item["preco"] for item in cost["components"] if item["componente"] == "bateria_lifepo4")
+        result = {
+            "cenario": scenario_label(scenario_id), "cenario_id": scenario_id,
+            "segmentos": count, "extensao_km": length_m / 1000,
+            "espacamento_m": spacing_m, "postes": posts,
+            "custo_unitario": cost["unit"] * cost_factor, "capex": cost["unit"] * posts * cost_factor,
+            "manutencao_anual": posts * FINANCIAL_PARAMS["custo_manutencao_anual_por_poste"] * cost_factor,
+            "reserva_reposicoes_baterias_15_anos": posts * replacement_unit * cost_factor * ((years - 1) // FINANCIAL_PARAMS["intervalo_substituicao_bateria_anos"]),
+            "horizonte_anos": years, "taxa_desconto": FINANCIAL_PARAMS["taxa_desconto_anual"],
+            "vpl_exploratorio_disponivel": False, "sensibilidade": {},
+            "energy_v2": energy, "physical_v2": physical_screen(scenario_v2),
+            "price_status": PRICE_STATUS, "photometry_status": PHOTOMETRY_STATUS,
+            "cost_components": cost["components"], "scenario_v2": scenario_v2,
+            "luminaires_per_pole": luminaires_per_pole, "pole_layout": pole_layout,
+            "cost_factor": cost_factor,
+        }
+        if assumptions is not None and years_observed:
+            from territorial_science import eligible_segment_deaths
+            deaths, fatal_crashes = eligible_segment_deaths(data, selected_segments, causes)
+            battery_unit = replacement_unit * cost_factor
+            replacement_total = posts * battery_unit
+            result.update(horizonte_anos=assumptions.horizon, taxa_desconto=assumptions.discount,
+                          reserva_reposicoes_baterias_15_anos=replacement_total * len(assumptions.replacement_years()),
+                          replacement_total=replacement_total, assumptions=assumptions,
+                          eligible_deaths=deaths, eligible_fatal_crashes=fatal_crashes,
+                          years_observed=years_observed, cost_per_km=result["capex"] / (length_m / 1000))
+            result["counterfactual"] = [
+                dict(name=name, historical_avoided=deaths * rate,
+                     historical_benefit=deaths * rate * assumptions.vev,
+                     **social_cashflow(capex=result["capex"], posts=posts,
+                         observed_deaths=deaths, years_observed=years_observed, effect=rate,
+                         vev=assumptions.vev, discount=assumptions.discount, years=assumptions.horizon,
+                         maintenance_per_post=FINANCIAL_PARAMS["custo_manutencao_anual_por_poste"] * cost_factor,
+                         battery_replacement_per_post=battery_unit,
+                         first_replacement=assumptions.first_replacement,
+                         replacement_interval=assumptions.replacement_interval, residual=assumptions.residual))
+                for name, rate in REDUCTIONS
+            ]
+        return result
     if scenario_id not in CENARIOS_ORCAMENTO:
         raise ValueError(f"Cenário desconhecido: {scenario_id}")
     scenario = CENARIOS_ORCAMENTO[scenario_id]
@@ -250,6 +309,40 @@ def simulate_selected_segments(
             result["sensibilidade"][reduction] = simulated["resumos_cenarios"][scenario_id]["vpl"]
         result["vpl_exploratorio_disponivel"] = True
     return result
+
+
+def geographic_alerts(data: pd.DataFrame, municipal: pd.DataFrame, road: pd.DataFrame | None = None):
+    """Keep the statewide IBGE audit separate from segment-level SNV tests."""
+    alerts = pd.DataFrame(index=municipal.index)
+    alerts["id"] = data.loc[municipal.index, "id"]
+    valid = municipal["coordenada_valida"].fillna(False)
+    mismatch = municipal["divergencia_municipio_coordenada"].fillna(False)
+    outside = valid & ~municipal["dentro_es"].fillna(False)
+    known = municipal["municipio_por_coordenada"].ne("")
+    alerts["IBGE"] = np.select(
+        [outside, mismatch & known, mismatch, ~valid],
+        ["Confirmado | ponto fora da malha ES", "Confirmado | município PRF difere do polígono",
+         "Confirmado | rótulo metropolitano fora da malha de referência",
+         "Sem informação suficiente | coordenada ausente ou inválida"],
+        default="Sem alerta no confronto",
+    )
+    if road is not None:
+        alerts = alerts.join(road)
+    return alerts
+
+
+def municipal_audit_text(data: pd.DataFrame, audit: pd.DataFrame) -> str:
+    if audit.empty:
+        return "Confronto municipal IBGE indisponível."
+    alerts = geographic_alerts(data, audit)
+    counts = alerts["IBGE"].value_counts()
+    affected = alerts.loc[alerts["IBGE"].ne("Sem alerta no confronto"), "id"].nunique()
+    categories = ". ".join(f"{key}: {value}" for key, value in counts.items() if key != "Sem alerta no confronto")
+    return (f"IBGE 2025, base ES carregada: {alerts['id'].nunique()} ocorrências únicas auditadas e {affected} "
+            f"IDs com alerta. {categories}. Resolvido por correção de dados: 0. "
+            "Confirmado significa incompatibilidade com a malha de referência, sem identificar qual fonte errou. "
+            "Pontos válidos são atribuídos pela malha, rótulos sem coordenadas podem entrar nas tabelas e "
+            "registros originais ficam preservados.")
 
 
 def territorial_diagnostics(audit: pd.DataFrame) -> dict:

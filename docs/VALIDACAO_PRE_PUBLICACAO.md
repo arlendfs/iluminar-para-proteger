@@ -1,5 +1,23 @@
 # Validação pré-publicação — 2026-11-08
 
+## Fechamento local V2 — 21/11/2026
+
+Os PDFs de 21/11 foram comparados com as rotas ativas de exportação. O nacional anterior usava a engenharia de 40 W sem cenário V2 explícito, o territorial apresentava custos do C histórico e o extensionista ainda informava espaçamento de 50 m. O fechamento entrega três PDFs locais com o C da V2, 80 W, 8 m, 35 m, 4.500 Wh e 500 Wp. Nacional e territorial mantêm universos estatísticos distintos. A simulação territorial usa óbitos reconciliados por ocorrência e calcula fluxos para 0%, 10%, 20% e 35%, com VEV editável, reposições futuras separadas e valor residual parametrizado.
+
+A geração foi executada pelo dashboard com os cinco Parquets PRF de 2021 a 2025. A auditoria separa os 191 IDs com incompatibilidade no confronto municipal IBGE da triagem SNV de Vila Velha. Especificações, resultados, referências e reprodução estão em [Pré-dimensionamento solar V2](PRE_DIMENSIONAMENTO_SOLAR.md). A entrega local preserva a ausência de evidências comunitárias. A implantação pública permanece fora desta rodada.
+
+## Pré-dimensionamento solar V2 — verificação local em 2026-11-12
+
+**Auditoria final complementar (12/11/2026):** o IPCA/IBGE de outubro de 2026 (7.706,59) estava disponível e substituiu setembro como data-base do VEV; valor atualizado R$ 7.114.056,71. A escolha de 150/200 W no 3D passou a selecionar painel separado, e a falha FV passou a ocultar o prazo de recuperação enquanto não há geração. O painel separado foi renderizado em suporte esquemático. Testes em navegador confirmaram os cinco perfis, dia/noite, falha FV, reset e bootstrap de 200 W, duas luminárias, 10 m, 40 m e 3,5 HSP. O protótipo continua conceitual.
+
+O Streamlit público abriu sem autenticação, carregou 342.626 ocorrências únicas PRF 2021–2025 e o módulo Trechos e Finanças sem erro de navegador observado. Contudo, ele ainda mostra apenas A–E, espaçamento padrão de 50 m e CAPEX histórico: **a V2 local não está publicada**. RSS e memória do contêiner público não são observáveis nesta sessão sem logs/métricas administrativas. A V2 foi regenerada e verificada em PDFs locais após atualizar o VEV; a suíte final desta rodada consta da execução de QA corrente.
+
+Base de trabalho: commit anterior `32eb9dd`, com mudanças V2 ainda no diretório de trabalho. A suíte completa passou com **170 testes** (`python -m pytest -q`, 21,52 s), incluindo nove novos testes V2. O script do protótipo passou em `node --check`; `git diff --check` não identificou erros de espaços. A execução local com PRF 2021–2025 confirmou o módulo Trechos e Finanças com V2 80 W, 816 Wh/dia, 4.500 Wh, 500 Wp, 3,18 dias de autonomia EOL e 2,49 dias de recuperação. A carga de dados atingiu cerca de 751–761 MiB RSS nesse processo local; o módulo financeiro apareceu em 8,48 s incluindo carregamento. Essas medições não demonstram estabilidade contínua do contêiner público.
+
+Foram gerados e renderizados o PDF científico nacional V2 80 W (5 páginas), o territorial de Vila Velha (3), o territorial do Espírito Santo (5) e o extensionista de Vila Velha (3). A sequência territorial Vila Velha → estado → Vitória → Vila Velha manteve 126 → 12.082 → 38 → 126 ocorrências e os códigos IBGE esperados. As páginas modificadas e adjacentes foram inspecionadas visualmente. O PDF nacional usou o VEV SNTT/LabTrans de janeiro de 2022 atualizado pelo IPCA/IBGE até outubro de 2026; o VPL é condicional, sem comprovação de efeito local. Os campos de evidência comunitária permaneceram vazios.
+
+**Limites V2:** valores de componentes são estimativas internas não cotadas; HSP de 4,5 não é medição local; geometria, vento, fundação, compatibilidade elétrica e fotometria não foram verificados. Não houve DIALux, ensaio ou instalação. A publicação pública da versão V2 e o monitoramento do contêiner ainda não foram verificados nesta rodada local.
+
 ## Incidente de implantação — 2026-11-09
 
 Após o redeploy, a aplicação pública apresentou `ModuleNotFoundError` no import de `plotly.express`, antes de renderizar o dashboard. O log de implantação recebido mostrou Python **3.14.10**, Plotly baixado e NumPy **2.2.6** compilado a partir do código fonte; a instalação de dependências demorou aproximadamente **46 minutos**. A mensagem completa do módulo ausente não apareceu nos logs disponibilizados. Assim, a causa exata do import não está comprovada, mas o limite `numpy<2.3` selecionava uma versão anterior ao suporte oficial ao Python 3.14.

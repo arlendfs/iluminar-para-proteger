@@ -6,7 +6,7 @@
 > _Auditoria Científica, Estatística, Financeira e Técnica de Acidentes
 > Rodoviários da PRF_
 
-[Dashboard público](https://iluminar-para-proteger.streamlit.app/) · [Metodologia e fontes](docs/METODOLOGIA_E_FONTES.md) · [Validação pré-publicação](docs/VALIDACAO_PRE_PUBLICACAO.md)
+[Dashboard público](https://iluminar-para-proteger.streamlit.app/) · [Metodologia e fontes](docs/METODOLOGIA_E_FONTES.md) · [Validação pré-publicação](docs/VALIDACAO_PRE_PUBLICACAO.md) · [Pré-dimensionamento solar V2](docs/PRE_DIMENSIONAMENTO_SOLAR.md)
 
 ---
 

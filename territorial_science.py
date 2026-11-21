@@ -18,6 +18,35 @@ MECHANISMS = {
     "Álcool": ("ingestao de alcool", "alcool"),
 }
 
+VISIBILITY_CLASSES = {
+    "Reação tardia": "Potencialmente sensível à visibilidade",
+    "Ausência de reação": "Parcialmente sensível à visibilidade",
+    "Ultrapassagem indevida": "Parcialmente sensível à visibilidade",
+    "Velocidade incompatível": "Sem atribuição justificável à iluminação",
+    "Condutor dormindo": "Sem atribuição justificável à iluminação",
+    "Álcool": "Sem atribuição justificável à iluminação",
+}
+
+
+def eligible_segment_deaths(data, segments, causes):
+    """Use half-open km intervals and the union of eligible occurrence IDs."""
+    if data.empty or segments.empty:
+        return 0, 0
+    # Match the same normalized occurrence keys as the published ranking.
+    km = pd.to_numeric(data["km"], errors="coerce")
+    br = pd.to_numeric(data["br"], errors="coerce")
+    selected = pd.Series(False, index=data.index)
+    for row in segments.itertuples():
+        selected |= (br.eq(int(row.br)) & data["uf"].astype(str).str.upper().eq(str(row.uf).upper())
+                     & km.between(row.km_inicio, row.km_fim, inclusive="left"))
+    flags = mechanism_flags(data.loc[selected], causes)
+    factors = [name for name, category in VISIBILITY_CLASSES.items() if not category.startswith("Sem")]
+    if "fase_dia_oficial" not in flags or "mortos" not in flags:
+        return 0, 0
+    eligible = flags.loc[flags["fase_dia_oficial"].eq("Plena Noite") & flags[factors].any(axis=1)]
+    deaths = pd.to_numeric(eligible["mortos"], errors="coerce").fillna(0)
+    return int(deaths.sum()), int(deaths.gt(0).sum())
+
 
 def mechanism_flags(data: pd.DataFrame, causes: pd.DataFrame) -> pd.DataFrame:
     """Uma linha por ocorrência; causas múltiplas geram flags, nunca novas ocorrências."""
@@ -44,7 +73,7 @@ def mechanism_table(flags: pd.DataFrame) -> pd.DataFrame:
         for name in MECHANISMS:
             associated = subset.loc[subset[name]]
             rows.append({
-                "Fase": phase, "Fator registrado": name,
+                "Fase": phase, "Fator registrado": name, "Triagem de visibilidade": VISIBILITY_CLASSES[name],
                 "Ocorrências associadas": len(associated), "Denominador de acidentes": denom,
                 "Participação (%)": 100 * len(associated) / denom if denom else None,
                 "Acidentes fatais": int(associated["acidente_fatal"].sum()) if "acidente_fatal" in associated else 0,
@@ -52,6 +81,53 @@ def mechanism_table(flags: pd.DataFrame) -> pd.DataFrame:
                 "Feridos graves": int(associated["feridos_graves"].sum()) if "feridos_graves" in associated else 0,
             })
     return pd.DataFrame(rows)
+
+
+def annual_phase_counts(data: pd.DataFrame) -> pd.DataFrame:
+    if not {"id", "ano", "fase_dia_oficial", "mortos"}.issubset(data):
+        return pd.DataFrame()
+    return (data.drop_duplicates("id").groupby(["ano", "fase_dia_oficial"], observed=True)
+            .agg(Acidentes=("id", "size"), Óbitos=("mortos", "sum")).reset_index())
+
+
+def economic_table(finance: dict) -> pd.DataFrame:
+    def fmt(value, digits=2):
+        return number_ptbr(value, digits) if value is not None else "—"
+
+    return pd.DataFrame([
+        {"Hipótese": row["name"], "Redução": fmt(100 * row["effect"], 0) + "%",
+         "Óbitos evitados no período": fmt(row["historical_avoided"]),
+         "Benefício no período (R$)": fmt(row["historical_benefit"]),
+         "Benefício anual (R$)": fmt(row["annual_benefit"]),
+         "VPL social (R$)": fmt(row["npv"]), "B/C": fmt(row["benefit_cost"]),
+         "Equilíbrio descontado (anos)": fmt(row["discounted_payback_years"])}
+        for row in finance.get("counterfactual", ())
+    ])
+
+
+def economic_caption(finance: dict) -> str:
+    assumptions = finance["assumptions"]
+    row = finance["counterfactual"][0]
+    fmt = number_ptbr
+    threshold = row["break_even_effect"]
+    threshold_text = f"{fmt(100 * threshold, 2)}%" if threshold is not None else "indisponível (sem base elegível)"
+    equivalent = row["break_even_deaths_equivalent"]
+    years = ", ".join(map(str, row["replacement_years"])) or "nenhum"
+    return (
+        f"Base elegível: {quantity(finance['eligible_deaths'], 'óbito')} em "
+        f"{quantity(finance['eligible_fatal_crashes'], 'acidente fatal')} no período observado de "
+        f"{finance['years_observed']} anos ({fmt(finance['eligible_deaths'] / finance['years_observed'],2)} óbitos/ano). "
+        "Segmentos selecionados, plena noite, união de reação tardia, ausência de reação e ultrapassagem indevida. "
+        f"VEV aplicado R$ {fmt(assumptions.vev,2)} (premissa editável, referência SNTT/LabTrans de jan. 2022). "
+        f"CAPEX R$ {fmt(finance['custo_unitario'],2)}/poste e R$ {fmt(finance['cost_per_km'],2)}/km. "
+        f"OPEX anual R$ {fmt(finance['manutencao_anual'],2)}. "
+        f"CAPEX inclui a bateria inicial. Reposição futura integral R$ {fmt(finance['replacement_total'],2)} "
+        f"por evento nos anos {years}. Residual R$ {fmt(assumptions.residual,2)} no último ano. "
+        f"Horizonte {assumptions.horizon} anos, desconto {fmt(100 * assumptions.discount,1)}% a.a. "
+        f"Redução mínima para VPL zero: {threshold_text}. "
+        f"Fatalidades evitadas equivalentes em valor presente: {fmt(equivalent,2)}. "
+        "Benefício social monetizado e VPL são contrafactuais sem efeito causal local medido ou receita financeira."
+    )
 
 
 def combined_table(flags: pd.DataFrame) -> pd.DataFrame:
@@ -112,6 +188,10 @@ def scientific_summary(data: pd.DataFrame, flags: pd.DataFrame, name: str) -> st
              "a PRF não mediu esses mecanismos nem lux. Velocidade, álcool, fadiga, falhas mecânicas, pista, chuva, "
              "neblina, ofuscamento, geometria e exposição ao tráfego podem influir; a hipótese de visibilidade "
              "exige estudo técnico específico e não comprova eficácia de uma intervenção não instalada.")
+    text += (" A triagem considera reação tardia potencialmente sensível e ausência de reação e ultrapassagem "
+             "indevida parcialmente sensíveis. Sono, álcool e velocidade incompatível não justificam atribuição "
+             "à iluminação. A análise usa fases oficiais da PRF. Hora civil de 18 h não define escuridão "
+             "e os dois crepúsculos são separados da plena noite.")
     return text
 
 

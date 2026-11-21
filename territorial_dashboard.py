@@ -275,7 +275,7 @@ def render_territorial_case(analyzer) -> None:
             for col, title, value in zip(fcols, ["Extensão hipotética", "Postes estimados", "Custo unitário", "CAPEX"],
                                          [f"{_number(finance['extensao_km'], 1)} km", _number(finance["postes"]), _money(finance["custo_unitario"]), _money(finance["capex"])]):
                 col.metric(title, value)
-            st.caption(f"Manutenção anual: {_money(finance['manutencao_anual'])}; reserva para duas reposições de bateria em 15 anos: {_money(finance['reserva_reposicoes_baterias_15_anos'])}. Espaçamento de 50 m é hipótese preliminar, não projeto fotométrico.")
+            st.caption(f"Manutenção anual: {_money(finance['manutencao_anual'])}; reserva para duas reposições de bateria em 15 anos: {_money(finance['reserva_reposicoes_baterias_15_anos'])}. Espaçamento de {finance['espacamento_m']:g} m é hipótese preliminar, não projeto fotométrico.")
             if finance["vpl_exploratorio_disponivel"]:
                 st.dataframe(pd.DataFrame({"Redução hipotética de acidentes noturnos": ["20%", "35%", "50%"], "VPL social exploratório (R$)": [_money(value) for value in finance["sensibilidade"].values()]}), hide_index=True)
                 st.caption("VPL social representa custos socioeconômicos potencialmente evitados, não receita. A redução de óbitos no modelo supõe proporcionalidade adicional; custos sociais e ano-base ainda são provisórios. Taxa social de desconto hipotética: 8% a.a.; horizonte: 15 anos.")

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Protótipo 3D — Poste Solar Inteligente Compacto (Iluminar para Proteger)</title>
+    <title>Protótipo 3D — Poste Solar V2 (Iluminar para Proteger)</title>
     <style>
         * { box-sizing: border-box; }
         body { 
@@ -229,21 +229,24 @@
 <body>
     <div class="loading" id="loading">
         <div class="spinner"></div>
-        <div>Carregando Protótipo 3D Compacto...</div>
+        <div>Carregando Protótipo 3D V2...</div>
     </div>
 
     <!-- HUD Informativo -->
     <div id="hud-info">
-        <h3>🌟 Poste Solar 8m / 40W Compacto</h3>
-        <div class="hud-line"><span>Poste Cônico:</span> <strong>8,0 m (Aço Galvanizado)</strong></div>
+        <h3>🌟 Poste Solar V2 — pré-dimensionamento</h3>
+        <div class="hud-line"><span>Poste Cônico:</span> <strong id="hud-height">8,0 m (hipótese)</strong></div>
+        <div class="hud-line"><span>Espaçamento exploratório:</span> <strong id="hud-spacing">35 m (hipótese)</strong></div>
         <div class="hud-line"><span>Luminária LED:</span> <strong id="hud-led-pot">40 W (Viária Tipo II)</strong></div>
-        <div class="hud-line"><span>Módulo Solar:</span> <strong id="hud-pv-pot">240 Wp Compacto (22°)</strong></div>
+        <div class="hud-line"><span>Módulo Solar:</span> <strong id="hud-pv-pot">500 Wp (dois painéis, inclinação ilustrativa 22°)</strong></div>
         <div class="hud-line"><span>Bateria LiFePO4:</span> <strong id="hud-bat-cap">2.500 Wh / BMS Integr.</strong></div>
         <div class="hud-line"><span>Telemetria 24h:</span> <strong>2 W contínuos (48 Wh/d)</strong></div>
         <hr style="border: 0; border-top: 1px solid rgba(255,255,255,0.1); margin: 6px 0;">
         <div class="hud-line"><span>Consumo Total:</span> <span class="hud-highlight" id="hud-consumo">432 Wh / noite</span></div>
         <div class="hud-line"><span>Geração Solar:</span> <span class="hud-highlight" id="hud-geracao">864 Wh / dia</span></div>
-        <div class="hud-line"><span>Autonomia (Zero Sol):</span> <span class="hud-highlight" id="hud-autonomia">4,17 noites</span></div>
+        <div class="hud-line"><span>Autonomia EOL (Zero Sol):</span> <span class="hud-highlight" id="hud-autonomia">3,33 dias</span></div>
+        <div class="hud-line"><span>Recuperação após 3 dias:</span> <span class="hud-highlight" id="hud-recuperacao">3,00 dias</span></div>
+        <div class="hud-line"><span>Área/massa FV aproximadas:</span> <span id="hud-fisico">1,20 m² / 14,4 kg</span></div>
         
         <div class="soc-container">
             <div class="soc-bar" id="soc-bar-fill"></div>
@@ -259,26 +262,31 @@
     <!-- Painel de Simulação Interativa -->
     <div id="sim-panel">
         <h4>⚙️ Simulação Interativa</h4>
+        <div class="control-group"><label>Cenário V2</label><select id="select-scenario"><option value="80" selected>80 W / 500 Wp / 4.500 Wh (preferencial exploratório)</option><option value="40">40 W / 240 Wp / 2.500 Wh (histórico)</option><option value="100">100 W / 600 Wp / 5.400 Wh</option><option value="150">150 W / 900 Wp / 8.000 Wh</option><option value="200">200 W / 1.200 Wp / 10.500 Wh</option></select></div>
+        <div class="control-group"><label><span>Altura do poste:</span> <strong id="val-height">8 m</strong></label><input type="range" id="slider-height" min="4" max="16" step="0.5" value="8"></div>
+        <div class="control-group"><label><span>Inclinação FV ilustrativa:</span> <strong id="val-tilt">22°</strong></label><input type="range" id="slider-tilt" min="0" max="45" step="1" value="22"></div>
+        <div class="control-group"><label><span>HSP hipotética:</span> <strong id="val-hsp">4,5 h</strong></label><input type="range" id="slider-hsp" min="1" max="8" step="0.1" value="4.5"></div>
+        <div class="control-group"><label>Disposição FV</label><select id="select-layout"><option value="integrado">Painel integrado (estrutura não verificada)</option><option value="dois_paineis" selected>Dois painéis menores</option><option value="separado">Painel separado do poste</option><option value="hibrido">Híbrido (somente se projetado)</option></select></div>
 
         <div class="control-group">
-            <label><span>Potência LED (W):</span> <strong id="val-led">40W</strong></label>
-            <input type="range" id="slider-led" min="20" max="80" step="5" value="40">
+            <label><span>Potência LED (W):</span> <strong id="val-led">80W</strong></label>
+            <input type="range" id="slider-led" min="40" max="200" step="10" value="80">
         </div>
 
         <div class="control-group">
-            <label><span>Bateria LiFePO4 (Wh):</span> <strong id="val-bat">2500Wh</strong></label>
-            <input type="range" id="slider-bat" min="1000" max="4000" step="100" value="2500">
+            <label><span>Bateria LiFePO4 (Wh):</span> <strong id="val-bat">4500Wh</strong></label>
+            <input type="range" id="slider-bat" min="2000" max="50000" step="100" value="4500">
         </div>
 
         <div class="control-group">
-            <label><span>Painel Solar (Wp):</span> <strong id="val-pv">240Wp</strong></label>
-            <input type="range" id="slider-pv" min="150" max="350" step="10" value="240">
+            <label><span>Painel Solar (Wp):</span> <strong id="val-pv">500Wp</strong></label>
+            <input type="range" id="slider-pv" min="200" max="5000" step="10" value="500">
         </div>
 
         <div class="control-group">
             <label><span>Condição Solar:</span></label>
             <select id="select-sol">
-                <option value="sol_pleno">☀️ Sol Pleno (4,5 HSP — 100%)</option>
+                <option value="sol_pleno">☀️ Sol Pleno (HSP selecionada — 100%)</option>
                 <option value="parcial_nublado">⛅ Parcialmente Nublado (50%)</option>
                 <option value="tempestade">🌧️ Nublado Severo (25%)</option>
                 <option value="zero_sol">🌑 Zero Geração Solar (0%)</option>
@@ -310,7 +318,7 @@
 
     <!-- Aviso conceitual -->
     <div id="disclaimer">
-        ⚠️ MODELO CONCEITUAL 3D — Simulação acadêmica de engenharia fotovoltaica e supervisão remota. Sem postes físicos instalados.
+        ⚠️ MODELO CONCEITUAL 3D — comportamento energético, não distribuição luminotécnica certificada. Fotometria, estrutura, vento e compatibilidade elétrica não verificados; sem postes instalados ou DIALux executado.
     </div>
 
     <div id="canvas-container"></div>
@@ -324,9 +332,15 @@
             isDay: true,
             isLightOn: false,
             isXRay: false,
-            ledPotencia: 40,
-            bateriaCapacidade: 2500,
-            painelPotencia: 240,
+            ledPotencia: 80,
+            bateriaCapacidade: 4500,
+            painelPotencia: 500,
+            alturaPoste: 8,
+            hsp: 4.5,
+            espacamento: 35,
+            luminarias: 1,
+            inclinacaoGraus: 22,
+            layout: 'dois_paineis',
             solCondicao: "sol_pleno",
             diasSemSol: 0,
             falhaLed: false,
@@ -338,7 +352,7 @@
             rotacaoAtiva: true
         };
 
-        let scene, camera, renderer, postGroup, lampLight, lightBeam, ground, sunLight, ambientLight;
+        let scene, camera, renderer, postGroup, pvSeparateGroup, lampLight, lightBeam, ground, sunLight, ambientLight;
         let internalBatteryMesh, internalMpptMesh, postShaftMesh, cabinetDoorMesh, commsAntennaMesh;
         let isMouseDown = false, mouseLastX = 0, mouseLastY = 0;
         let camTheta = 0.6, camPhi = 0.35, camRadius = 14;
@@ -346,19 +360,26 @@
         // =====================================================================
         // MOTOR DE CÁLCULO ENERGÉTICO (ESPELHO DA LÓGICA PYTHON)
         // =====================================================================
+        function duasCasasPtBr(valor) {
+            const centesimos = valor * 100;
+            const inteiro = Math.floor(centesimos);
+            const fracao = centesimos - inteiro;
+            const arredondado = Math.abs(fracao - 0.5) < 1e-9 ? inteiro + (inteiro % 2) : Math.round(centesimos);
+            return (arredondado / 100).toFixed(2).replace('.', ',');
+        }
         function calcularEnergia() {
             // Perfil noturno: 4h a 100%, 4h a 80%, 4h a 60%
-            const pot = state.ledPotencia;
+            const pot = state.ledPotencia * state.luminarias;
             const consumoLedWh = (4.0 * pot * 1.0) + (4.0 * pot * 0.8) + (4.0 * pot * 0.6);
             const consumoTelemetriaWh = 2.0 * 24.0; // 48 Wh
             const consumoTotalDiarioWh = consumoLedWh + consumoTelemetriaWh;
 
-            // Capacidade útil (80% DoD, 90% eficiência global)
+            // Capacidade entregue ao consumo (DoD 80%, descarga 90%, EOL 80%).
             const capUtilBolWh = state.bateriaCapacidade * 0.80 * 0.90;
             const capUtilEolWh = capUtilBolWh * 0.80;
 
             // Autonomia com zero sol
-            const autonomiaNoitesBol = capUtilBolWh / consumoTotalDiarioWh;
+            const autonomiaNoitesEol = capUtilEolWh / consumoTotalDiarioWh;
 
             // Geração solar diária
             let fatorSol = 1.0;
@@ -367,20 +388,40 @@
             else if (state.solCondicao === "zero_sol") fatorSol = 0.0;
             if (state.falhaPainel) fatorSol = 0.0;
 
-            const geracaoSolarWh = state.painelPotencia * 4.5 * 0.80 * fatorSol;
+            const geracaoSolarWh = state.painelPotencia * state.hsp * 0.80 * fatorSol;
+            const excedentePlenoWh = state.painelPotencia * state.hsp * 0.80 - consumoTotalDiarioWh;
+            const diasRecuperacao = excedentePlenoWh > 0 ? 3 * consumoTotalDiarioWh / excedentePlenoWh : Infinity;
+            const areaM2 = state.painelPotencia / 200; // hipótese: eficiência de módulo 20%
+            const massaKg = areaM2 * 12; // hipótese, depende da ficha do módulo
 
             // Atualizar SOC baseado em dias sem sol
-            let socEfetivo = 100.0 - (state.diasSemSol * (consumoTotalDiarioWh / capUtilBolWh * 100.0));
-            if (socEfetivo < 5.0) socEfetivo = 5.0;
+            let socEfetivo = 100.0 - (state.diasSemSol * (consumoTotalDiarioWh / capUtilEolWh * 100.0));
+            if (socEfetivo < 0.0) socEfetivo = 0.0;
             state.soc = socEfetivo;
 
             // Atualizar HUD
-            document.getElementById('hud-led-pot').innerText = `${state.ledPotencia} W (Viária Tipo II)`;
-            document.getElementById('hud-pv-pot').innerText = `${state.painelPotencia} Wp Compacto (22°)`;
+            document.getElementById('hud-led-pot').innerText = `${state.ledPotencia} W × ${state.luminarias} (fotometria não verificada)`;
+            document.getElementById('hud-spacing').innerText = `${state.espacamento} m (hipótese)`;
+            document.getElementById('hud-pv-pot').innerText = `${state.painelPotencia} Wp (${state.layout}, inclinação ilustrativa ${state.inclinacaoGraus}°)`;
             document.getElementById('hud-bat-cap').innerText = `${state.bateriaCapacidade} Wh / BMS Integr.`;
+            document.getElementById('hud-height').innerText = `${state.alturaPoste.toFixed(1).replace('.', ',')} m (hipótese)`;
             document.getElementById('hud-consumo').innerText = `${consumoTotalDiarioWh.toFixed(0)} Wh / noite`;
             document.getElementById('hud-geracao').innerText = `${geracaoSolarWh.toFixed(0)} Wh / dia`;
-            document.getElementById('hud-autonomia').innerText = `${autonomiaNoitesBol.toFixed(2)} noites`;
+            document.getElementById('hud-autonomia').innerText = `${autonomiaNoitesEol.toFixed(2).replace('.', ',')} dias`;
+            document.getElementById('hud-recuperacao').innerText = state.falhaPainel ? 'indisponível (falha FV)' : `${Number.isFinite(diasRecuperacao) ? duasCasasPtBr(diasRecuperacao) : 'insuficiente'} dias`;
+            document.getElementById('hud-fisico').innerText = `${areaM2.toFixed(2).replace('.', ',')} m² / ${massaKg.toFixed(1).replace('.', ',')} kg`;
+            if (postGroup) {
+                postGroup.scale.y = state.alturaPoste / 8;
+                const frame = postGroup.userData.pvFrame;
+                const second = postGroup.userData.pvFrame2;
+                const paired = state.layout === 'dois_paineis';
+                const separated = state.layout === 'separado';
+                const scale = Math.sqrt(state.painelPotencia / (paired ? 480 : 240));
+                if (frame) { frame.visible = !separated; frame.scale.set(scale, 1, scale); frame.rotation.x = -state.inclinacaoGraus * Math.PI / 180; frame.position.x = paired ? -0.8 * scale : 0; }
+                if (second) { second.visible = paired; second.scale.set(scale, 1, scale); second.rotation.x = -state.inclinacaoGraus * Math.PI / 180; second.position.x = 0.8 * scale; }
+                if (postGroup.userData.pvStand) postGroup.userData.pvStand.visible = !separated;
+                if (pvSeparateGroup) { pvSeparateGroup.visible = separated; const rackPanel = pvSeparateGroup.userData.panel; rackPanel.scale.set(scale, 1, scale); rackPanel.rotation.x = -state.inclinacaoGraus * Math.PI / 180; }
+            }
 
             const socBar = document.getElementById('soc-bar-fill');
             const socText = document.getElementById('soc-pct');
@@ -396,6 +437,11 @@
             }
 
             atualizarStatusPill();
+            if (!state.falhaPainel && !state.falhaLed && !state.alertaViolacao && !state.perdaComms && (autonomiaNoitesEol < 3 || diasRecuperacao > 3)) {
+                const pill = document.getElementById('status-pill');
+                pill.style.background = '#b45309';
+                pill.innerText = '⚠️ Energia insuficiente para meta EOL/recuperação';
+            }
         }
 
         function atualizarStatusPill() {
@@ -468,6 +514,27 @@
 
             // Event Listeners
             setupInteractions();
+            const bootNode = document.getElementById('v2-bootstrap');
+            if (bootNode) {
+                const boot = JSON.parse(bootNode.textContent);
+                if ([40, 80, 100, 150, 200].includes(boot.led)) {
+                    state.luminarias = Math.max(1, Math.min(4, boot.luminarias || 1));
+                    const selector = document.getElementById('select-scenario');
+                    selector.value = String(boot.led);
+                    selector.dispatchEvent(new Event('change'));
+                }
+                if (boot.height >= 4 && boot.height <= 16) {
+                    state.alturaPoste = boot.height;
+                    document.getElementById('slider-height').value = boot.height;
+                    document.getElementById('val-height').innerText = `${boot.height} m`;
+                }
+                if (boot.hsp >= 1 && boot.hsp <= 8) {
+                    state.hsp = boot.hsp;
+                    document.getElementById('slider-hsp').value = boot.hsp;
+                    document.getElementById('val-hsp').innerText = `${boot.hsp.toFixed(1).replace('.', ',')} h`;
+                }
+                if (boot.spacing > 0) state.espacamento = boot.spacing;
+            }
 
             // Ocultar Loading
             setTimeout(() => {
@@ -633,20 +700,22 @@
             lightBeam.position.set(0.5, 3.9, 2.6);
             scene.add(lightBeam);
 
-            // 6. Conjunto Solar Compacto no Topo do Poste (240 Wp integrado)
+            // 6. Visualização conceitual do arranjo FV; área final exige ficha do módulo.
             const pvStandGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.45, 8);
             const pvStand = new THREE.Mesh(pvStandGeo, steelMat);
             pvStand.position.set(0, 8.0, 0);
             postGroup.add(pvStand);
+            postGroup.userData.pvStand = pvStand;
 
-            // Painel fotovoltaico compacto (1.4m x 0.9m) inclinado a 22°
+            // Painel ilustrativo; dimensões escaladas pela potência e eficiência hipotética.
             const pvFrameGeo = new THREE.BoxGeometry(1.35, 0.04, 0.95);
             const pvFrameMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.8 });
             const pvFrame = new THREE.Mesh(pvFrameGeo, pvFrameMat);
             pvFrame.position.set(0, 8.28, 0.05);
-            pvFrame.rotation.x = -0.38; // ~22 graus de inclinação ótima para o Brasil
+            pvFrame.rotation.x = -0.38; // inclinação apenas ilustrativa; requer orientação e irradiação locais
             pvFrame.castShadow = true;
             postGroup.add(pvFrame);
+            postGroup.userData.pvFrame = pvFrame;
 
             // Células de Silício Monocristalino Azul Escuro
             const cellGeo = new THREE.PlaneGeometry(1.28, 0.88);
@@ -655,6 +724,21 @@
             pvCells.rotation.x = -Math.PI / 2;
             pvCells.position.y = 0.022;
             pvFrame.add(pvCells);
+            const pvFrame2 = pvFrame.clone(true);
+            postGroup.add(pvFrame2);
+            postGroup.userData.pvFrame2 = pvFrame2;
+
+            // Suporte separado apenas esquemático; dimensionamento estrutural não verificado.
+            pvSeparateGroup = new THREE.Group();
+            pvSeparateGroup.position.set(1.5, 0, -2.0);
+            const rackPost = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.0, 8), steelMat);
+            rackPost.position.y = 1.0;
+            pvSeparateGroup.add(rackPost);
+            const rackPanel = pvFrame.clone(true);
+            rackPanel.position.set(0, 2.05, 0);
+            pvSeparateGroup.add(rackPanel);
+            pvSeparateGroup.userData.panel = rackPanel;
+            scene.add(pvSeparateGroup);
 
             // 7. Antena de Telemetria e Fotocélula no topo
             const antGeo = new THREE.CylinderGeometry(0.012, 0.015, 0.35, 8);
@@ -703,6 +787,20 @@
             });
 
             // Sliders
+            document.getElementById('select-scenario').addEventListener('change', (e) => {
+                const cases = {40:[40,240,2500],80:[80,500,4500],100:[100,600,5400],150:[150,900,8000],200:[200,1200,10500]};
+                const [led,pv,bat] = cases[e.target.value];
+                const layout = led === 40 ? 'integrado' : led >= 150 ? 'separado' : 'dois_paineis';
+                state.ledPotencia=led; state.painelPotencia=pv*state.luminarias; state.bateriaCapacidade=bat*state.luminarias;
+                state.layout=layout; document.getElementById('select-layout').value=layout;
+                document.getElementById('slider-led').value=led; document.getElementById('slider-pv').value=state.painelPotencia; document.getElementById('slider-bat').value=state.bateriaCapacidade;
+                document.getElementById('val-led').innerText=`${led}W`; document.getElementById('val-pv').innerText=`${state.painelPotencia}Wp`; document.getElementById('val-bat').innerText=`${state.bateriaCapacidade}Wh`;
+                calcularEnergia(); updateLightingState();
+            });
+            document.getElementById('slider-height').addEventListener('input', (e) => {state.alturaPoste=parseFloat(e.target.value); document.getElementById('val-height').innerText=`${state.alturaPoste} m`; calcularEnergia();});
+            document.getElementById('slider-tilt').addEventListener('input', (e) => {state.inclinacaoGraus=parseFloat(e.target.value); document.getElementById('val-tilt').innerText=`${state.inclinacaoGraus}°`; calcularEnergia();});
+            document.getElementById('slider-hsp').addEventListener('input', (e) => {state.hsp=parseFloat(e.target.value); document.getElementById('val-hsp').innerText=`${state.hsp.toFixed(1).replace('.', ',')} h`; calcularEnergia();});
+            document.getElementById('select-layout').addEventListener('change', (e) => {state.layout=e.target.value; calcularEnergia();});
             document.getElementById('slider-led').addEventListener('input', (e) => {
                 state.ledPotencia = parseFloat(e.target.value);
                 document.getElementById('val-led').innerText = `${state.ledPotencia}W`;

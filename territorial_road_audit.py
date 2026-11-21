@@ -87,11 +87,31 @@ def audit_road_positions(data: pd.DataFrame) -> pd.DataFrame:
         result.at[idx, "km_compativel_snv"] = matches if pd.notna(km) else pd.NA
         if distance > ROAD_TOLERANCE_M:
             status = "Divergência não resolvida: distante da BR informada"
-        elif result.at[idx, "coordenada_arredondada"]:
-            status = "Localização aproximada: coordenada arredondada"
+        elif pd.isna(km):
+            status = "Informação insuficiente: KM ausente ou inválido"
         elif not matches:
             status = "BR próxima; KM incompatível com segmento SNV mais próximo"
+        elif result.at[idx, "coordenada_arredondada"]:
+            status = "Localização aproximada: coordenada arredondada"
         else:
             status = "Correspondência com rodovia plausível"
         result.at[idx, "situacao_rodovia"] = status
     return result
+
+
+def road_audit_text(road: pd.DataFrame, ids: pd.Series) -> str:
+    status = road["situacao_rodovia"]
+    prefix = np.select(
+        [status.str.contains("insuficiente|sem traçado", case=False), status.str.contains("plausível")],
+        ["Sem informação suficiente", "Sem alerta"],
+        default="Suspeito",
+    )
+    labels = pd.Series(prefix, index=road.index).str.cat(status, sep=" | ")
+    categories = ". ".join(f"{key}: {value}" for key, value in labels.value_counts().items())
+    affected = ids.reindex(road.index).loc[~status.str.contains("plausível")].nunique()
+    return (f"SNV 202507A no recorte: {ids.reindex(road.index).nunique()} IDs auditados, {affected} com alerta. "
+            f"{categories}. Tolerâncias: {ROAD_TOLERANCE_M:.0f} m do eixo da BR declarada e ±{KM_TOLERANCE:g} km "
+            "no intervalo SNV mais próximo, em SIRGAS 2000 / UTM 24S. "
+            f"Coordenadas compartilhadas no recorte: {int(road['coordenada_repetida'].sum())} registros, "
+            "o que não caracteriza duplicação de acidente. Diferenças de eixo, versão, marco e precisão "
+            "dependem de verificação externa. A triagem SNV não exclui ocorrências do recorte.")

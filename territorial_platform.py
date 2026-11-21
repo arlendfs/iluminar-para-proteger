@@ -16,12 +16,13 @@ from streamlit_folium import folium_static
 from shapely.geometry import box, shape
 
 from config import CENARIOS_ORCAMENTO, COMMUNITY_CONFIG, PHASE_COLORS
-from territorial_case import cause_counts, indicators, local_ranking, simulate_selected_segments
+from solar_v2 import SCENARIOS_V2, PHOTOMETRY_STATUS, PRICE_STATUS, PRIMARY_V2, SocialAssumptions, scenario_label
+from territorial_case import cause_counts, indicators, local_ranking, simulate_selected_segments, municipal_audit_text, territorial_audit, geographic_alerts
 from territorial_dynamic import municipality_options, select_territory
 from territorial_science import combined_table, mechanism_flags, mechanism_table, phase_severity, scientific_summary
-from territorial_science import mortality_explanation
+from territorial_science import mortality_explanation, economic_table, economic_caption, annual_phase_counts
 from ptbr_text import quantity
-from territorial_road_audit import audit_road_positions, road_geojson, ROAD_TOLERANCE_M, SOURCE as ROAD_SOURCE
+from territorial_road_audit import audit_road_positions, road_audit_text, road_geojson, SOURCE as ROAD_SOURCE
 from territorial_historical_audit import audit_historical_positions, segment_history_quality
 
 
@@ -91,6 +92,8 @@ def _evidence() -> dict:
         st.caption("Preencha somente com evidência verificável; nenhum dado é enviado ou salvo fora desta sessão.")
         video = st.text_input("Vídeo demonstrativo", key="territory_video")
         linkedin = st.text_input("Publicação no LinkedIn", key="territory_linkedin")
+        photos = st.text_input("Link das fotos da atividade", key="territory_photos")
+        github = st.text_input("Link do GitHub da entrega", key="territory_github")
         date = st.text_input("Data da apresentação", key="territory_date")
         participants = st.number_input("Participantes efetivamente registrados", min_value=0, value=0, key="territory_participants")
         comments = st.text_area("Comentários e síntese das interações", key="territory_comments")
@@ -99,7 +102,7 @@ def _evidence() -> dict:
     return {"video_demonstrativo": video, "publicacao_linkedin": linkedin, "data_divulgacao": date,
             "participantes_registrados": int(participants) if participants else None,
             "sintese_interacoes": comments, "resultados_apresentacao": outcome,
-            "feedback_voluntario": feedback}
+            "feedback_voluntario": feedback, "fotos": photos, "github": github}
 
 
 def render_territorial_platform(analyzer) -> None:
@@ -237,16 +240,16 @@ def render_territorial_platform(analyzer) -> None:
             st.caption("Causas associadas: " + ("; ".join(f"{row.causa_acidente}: {row.ocorrencias_associadas}" for row in segment_causes.head(6).itertuples(index=False)) if not segment_causes.empty else "Não verificadas"))
             st.caption("Qualidade da localização: exige conferência de BR/KM e traçado. Situação da iluminação: Não verificada.")
     road_summary = None
+    ibge_audit = territorial_audit(base) if uf == "ES" else None
     if uf == "ES" and kind in ("Município", "Região Metropolitana", "Municípios selecionados", "Entorno de município"):
         road = audit_road_positions(selected)
-        road_summary = road["situacao_rodovia"].value_counts().to_dict()
+        road_summary = {"Resumo": road_audit_text(road, selected["id"])}
         st.caption(f"Confronto histórico SNV por mês de referência: {historical_summary}. Nenhuma correspondência é certificação operacional; datas de publicação não verificadas.")
         if selected["br"].astype(str).str.replace(r"\D", "", regex=True).eq("447").any():
             st.warning("BR-447: versões históricas registram trechos planejados, pavimentados e em obra, além de mudanças de quilometragem. Pontos e segmentos permanecem em triagem; não se infere configuração física atual ou local para postes.")
-        st.caption(f"Confronto SNV/DNIT ES 202507A: {road_summary}; tolerância transversal {ROAD_TOLERANCE_M:.0f} m. Proximidade não confirma pista ou marco histórico.")
+        st.caption(road_summary["Resumo"])
         with st.expander("Auditoria BR/KM e coordenadas", expanded=False):
-            from territorial_case import territorial_audit, territorial_diagnostics
-            ibge_audit = territorial_audit(base)
+            from territorial_case import territorial_diagnostics
             diagnostics = territorial_diagnostics(ibge_audit)
             st.caption(f"Na malha compacta dos sete municípios da Grande Vitória: {quantity(diagnostics['divergencias'], 'divergência')} entre município PRF e posição IBGE; {quantity(diagnostics['pontos_prf_es_fora_malha_es'], 'ponto')} fora da malha estadual. Para outros municípios do ES, a reconciliação do recorte usa a malha IBGE integral indicada acima. Registros divergentes permanecem disponíveis para inspeção.")
             cols = [column for column in ("id", "ano", "uf", "municipio", "br", "km", "latitude", "longitude") if column in selected]
@@ -259,31 +262,119 @@ def render_territorial_platform(analyzer) -> None:
                 divergence_table = divergent[[column for column in cols if column in divergent]].join(
                     ibge_audit[["municipio_por_coordenada", "situacao_localizacao"]], how="left"
                 )
+                divergence_table = divergence_table.join(geographic_alerts(base, ibge_audit)[["IBGE"]])
                 st.markdown("**Registros ES com divergência município/coordenada**")
                 st.dataframe(divergence_table, hide_index=True, width="stretch")
             st.caption(f"Fonte do traçado: {ROAD_SOURCE}. Situação da iluminação: não verificada.")
+            st.caption(municipal_audit_text(base, ibge_audit))
+    annual = annual_phase_counts(selected)
+    if not annual.empty:
+        totals = annual.groupby("ano", observed=True)[["Acidentes", "Óbitos"]].sum().reset_index()
+        st.plotly_chart(px.bar(annual, x="ano", y="Acidentes", color="fase_dia_oficial",
+                               labels={"fase_dia_oficial": "Fase oficial PRF", "ano": "Ano"},
+                               title=f"PRF · {name} · acidentes únicos por ano e fase"), width="stretch")
+        st.dataframe(totals, hide_index=True)
     st.subheader("Simulação econômica condicional")
     segment_options = ranking["trecho_id"].tolist() if not ranking.empty else []
     chosen_segments = st.multiselect("Segmentos a simular", segment_options, default=segment_options[:min(5, len(segment_options))], key="territory_segments")
     subset_ranking = ranking.loc[ranking["trecho_id"].isin(chosen_segments)] if not ranking.empty else ranking
-    scenario = st.selectbox("Cenário de custo", list(CENARIOS_ORCAMENTO), index=3,
-                            format_func=lambda key: CENARIOS_ORCAMENTO[key]["nome"], key="territory_scenario")
-    spacing = st.number_input("Espaçamento longitudinal hipotético (m)", min_value=20.0, max_value=100.0, value=50.0, step=5.0, key="territory_spacing")
-    finance = simulate_selected_segments(selected, subset_ranking, scenario, spacing, allow_exploratory_vpl=False) if not subset_ranking.empty else {}
+    active = st.session_state.get("active_v2_params", st.session_state.get("trechos_params", {}))
+    initial_v2 = active.get("scenario", PRIMARY_V2)
+    scenario_options = ["v2_80"] + [key for key in SCENARIOS_V2 if key != "v2_80"] + list(CENARIOS_ORCAMENTO)
+    scenario = st.selectbox("Cenário técnico e de custo", scenario_options,
+                            index=scenario_options.index(initial_v2) if initial_v2 in scenario_options else 0,
+                            format_func=lambda key: (scenario_label(key) if key in SCENARIOS_V2 else CENARIOS_ORCAMENTO[key]["nome"] + " — histórico"), key="territory_scenario")
+    initial_spacing = float(active.get("spacing", SCENARIOS_V2[PRIMARY_V2].spacing_m))
+    spacing = st.number_input("Espaçamento longitudinal hipotético (m)", min_value=20.0, max_value=100.0, value=initial_spacing, step=5.0, key="territory_spacing")
+    hsp = st.number_input("HSP hipotética do cenário territorial (h/dia)", min_value=1.0, max_value=8.0,
+                          value=float(active.get("hsp", 4.5)), step=0.1,
+                          key="territory_hsp")
+    initial_height = float(active.get("height", SCENARIOS_V2[PRIMARY_V2].height_m))
+    height = st.number_input("Altura exploratória do poste territorial (m)", min_value=4.0, max_value=16.0,
+                             value=initial_height, step=0.5, key="territory_height")
+    initial_luminaires = int(active.get("luminaires_per_pole", 1))
+    luminaires = st.number_input("Luminárias por poste no recorte", min_value=1, max_value=4,
+                                 value=max(1, min(4, initial_luminaires)), key="territory_luminaires")
+    layout_options = ["unilateral", "bilateral", "central"]
+    initial_layout = active.get("pole_layout", "unilateral")
+    pole_layout = st.selectbox("Disposição dos postes no recorte", layout_options,
+                               index=layout_options.index(initial_layout) if initial_layout in layout_options else 0,
+                               key="territory_pole_layout")
+    cost_factor = st.number_input("Fator hipotético de custo territorial", min_value=0.5, max_value=2.0,
+                                  value=float(active.get("cost_factor", 1.0)),
+                                  step=0.1, key="territory_cost_factor")
+    defaults = active.get("economics", SocialAssumptions())
+    assumptions = None
+    if scenario in SCENARIOS_V2:
+        with st.expander("Premissas da simulação social"):
+            vev = st.number_input("VEV aplicado (R$)", min_value=1.0, value=defaults.vev, step=10000.0)
+            discount = st.number_input("Taxa de desconto (% a.a.)", 0.0, 30.0, float(defaults.discount * 100)) / 100
+            horizon = st.number_input("Horizonte (anos)", 1, 50, defaults.horizon)
+            first = st.number_input("Primeira reposição (ano)", 1, 50, defaults.first_replacement)
+            life = st.number_input("Vida útil da bateria de reposição (anos)", 1, 50, defaults.replacement_interval)
+            residual = st.number_input("Valor residual no último ano (R$)", min_value=0.0, value=defaults.residual)
+            assumptions = SocialAssumptions(vev, discount, horizon, life, first, residual)
+    st.session_state["active_v2_params"] = {**st.session_state.get("active_v2_params", {}),
+                                             "scenario": scenario, "spacing": spacing, "hsp": hsp,
+                                             "height": height, "luminaires_per_pole": luminaires,
+                                             "pole_layout": pole_layout, "cost_factor": cost_factor,
+                                             "economics": assumptions or defaults}
+    finance = simulate_selected_segments(selected, subset_ranking, scenario, spacing,
+                                         allow_exploratory_vpl=False, hsp=hsp, height_m=height,
+                                         luminaires_per_pole=luminaires, pole_layout=pole_layout,
+                                         cost_factor=cost_factor, assumptions=assumptions, causes=causes_data,
+                                         years_observed=len(years)) if not subset_ranking.empty else {}
     if finance:
         st.write(f"{quantity(finance['segmentos'], 'segmento')}; {_format(finance['extensao_km'],1)} km; {quantity(finance['postes'], 'poste')} {'hipotético' if finance['postes'] == 1 else 'hipotéticos'}; CAPEX R$ {_format(finance['capex'],2)}; manutenção anual R$ {_format(finance['manutencao_anual'],2)}; reserva de baterias R$ {_format(finance['reserva_reposicoes_baterias_15_anos'],2)}.")
+        if finance.get("energy_v2"):
+            e = finance["energy_v2"]
+            st.caption(f"{finance['cenario']}: LED {e['led_w']:.0f} W; bateria {e['battery_wh']:.0f} Wh; FV {e['pv_wp']:.0f} Wp; consumo {_format(e['daily_wh'])} Wh/dia; autonomia EOL {_format(e['autonomy_eol_days'],2)} dias; recuperação {_format(e['actual_recovery_days'],2)} dias. {PRICE_STATUS}. {PHOTOMETRY_STATUS}.")
         st.caption("Segmentos incluídos neste custo: " + "; ".join(subset_ranking["trecho_id"].astype(str).tolist()))
-        st.warning("VPL territorial não calculado: falta estimativa causal local de redução de sinistros. Custos são hipóteses, não economia realizada.")
-    st.caption("Uma fileira a cada 50 m é hipótese geométrica. Pista dupla, curvas, acessos e pedestres exigem projeto luminotécnico conforme ABNT NBR 5101:2024.")
+        if finance.get("counterfactual"):
+            st.write(economic_caption(finance))
+            st.dataframe(economic_table(finance), hide_index=True)
+            scenarios = pd.DataFrame(finance["counterfactual"])
+            with st.expander("Gráficos do recorte e da simulação"):
+                observed = subset_ranking[["trecho_id", "n_acidentes_total", "mortos_total", "feridos_graves_total"]]
+                chart_data = observed.rename(columns={"n_acidentes_total": "Acidentes", "mortos_total": "Óbitos",
+                                                       "feridos_graves_total": "Feridos graves"}).melt("trecho_id")
+                period = ", ".join(map(str, years))
+                st.plotly_chart(px.bar(chart_data, x="trecho_id", y="value", color="variable", barmode="group",
+                                       title=f"PRF · segmentos selecionados · {period}",
+                                       labels={"trecho_id":"Segmento", "value":"Contagem", "variable":"Indicador"}))
+                display_factors = mechanism_table(flags)
+                st.plotly_chart(px.bar(display_factors, x="Fator registrado", y="Participação (%)", color="Fase",
+                                       barmode="group", hover_data=["Denominador de acidentes", "Ocorrências associadas"],
+                                       title=f"PRF · fatores por fase (% de acidentes da fase) · {period}"))
+                costs = pd.DataFrame({"Componente":["CAPEX inicial", "OPEX anual", "Reposição por evento"],
+                                      "R$":[finance["capex"], finance["manutencao_anual"], finance["replacement_total"]]})
+                st.plotly_chart(px.bar(costs, x="Componente", y="R$", title="V2 · custos estimados, sem cotação"))
+                st.plotly_chart(px.bar(scenarios, x="name", y="annual_benefit",
+                                       labels={"name":"Hipótese", "annual_benefit":"Benefício social (R$/ano)"},
+                                       title=f"Simulação V2 · benefício anual com base PRF {period}"))
+                trajectories = []
+                for row in finance["counterfactual"]:
+                    cumulative = 0
+                    for year, flow in enumerate(row["flows"]):
+                        cumulative += flow / (1 + assumptions.discount) ** year
+                        trajectories.append({"Ano da projeção": year, "VPL acumulado (R$)": cumulative, "Hipótese": row["name"]})
+                fig = px.line(pd.DataFrame(trajectories), x="Ano da projeção", y="VPL acumulado (R$)", color="Hipótese",
+                              title=f"Simulação V2 · horizonte de {assumptions.horizon} anos e linha de equilíbrio")
+                fig.add_hline(y=0, line_dash="dash")
+                st.plotly_chart(fig)
+        else:
+            st.caption("Orçamento histórico para comparação. Selecione um cenário V2 para simular o benefício social.")
+    st.caption("N = ceil(extensão/ espaçamento) por segmento e fileira: hipótese geométrica; extremidades, disposição, obstáculos, acessos e pedestres exigem projeto específico. Sem geometria, refletância e IES/LDT, a conformidade fotométrica não foi verificada.")
     st.subheader("Relatórios")
-    report_key = (kind, uf, name, meta.get("codigo_ibge"), tuple(years), tuple(chosen_segments), scenario, spacing,
+    report_key = (kind, uf, name, meta.get("codigo_ibge"), tuple(years), tuple(chosen_segments), scenario, spacing, hsp,
+                  height, luminaires, pole_layout, cost_factor, assumptions,
                   st.session_state.get("cached_file_signature"), len(selected), len(base),
                   int(pd.util.hash_pandas_object(selected[["id", "ano"]], index=False).sum()) if "id" in selected else None)
     if st.button("Gerar Relatório do Território Selecionado", key="territory_pdf"):
         from territorial_report_dynamic import generate_selected_territory_report
         from config import get_current_rss_mb
         pdf_started = perf_counter()
-        st.session_state["territory_generated"] = (report_key, generate_selected_territory_report(selected, base, meta, flags, ranking, finance, road_summary, historical_summary, subset_ranking))
+        st.session_state["territory_generated"] = (report_key, generate_selected_territory_report(selected, base, meta, flags, ranking, finance, road_summary, historical_summary, subset_ranking, ibge_audit))
         st.session_state["last_territory_pdf_diagnostic"] = {"seconds": round(perf_counter() - pdf_started, 3), "rss_mib": round(get_current_rss_mb(), 1)}
     generated = st.session_state.get("territory_generated")
     if generated and generated[0] == report_key:
@@ -293,11 +384,10 @@ def render_territorial_platform(analyzer) -> None:
     if uf == "ES" and kind == "Município" and meta.get("codigo_ibge") == COMMUNITY_CONFIG["codigo_ibge"]:
         evidence = _evidence()
         if st.button("Gerar Relatório Extensionista — Vila Velha (ES)", key="territory_extension_pdf"):
-            from territorial_case import territorial_audit
             from territorial_pdf import generate_territorial_report
             causes = cause_counts(selected, causes_data)
             pdf = generate_territorial_report(name, selected, base, causes, ranking, subset_ranking, finance,
-                                              territorial_audit(base), evidence, historical_summary, flags)
+                                              ibge_audit, evidence, historical_summary, flags, road_summary)
             st.session_state["territory_extension_generated"] = (report_key, tuple(sorted(evidence.items())), pdf)
         ext = st.session_state.get("territory_extension_generated")
         if ext and ext[:2] == (report_key, tuple(sorted(evidence.items()))):

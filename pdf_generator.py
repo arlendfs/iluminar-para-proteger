@@ -658,7 +658,9 @@ class ReportGenerator:
                 ]
             ]
             custo_un_trecho = float(fin.get("custo_unitario_poste", FINANCIAL_PARAMS["custo_poste_solar"]))
-            postes_trecho_calc = int(np.ceil((2.0 * 1000.0) / DEFAULT_SPACING_M))
+            v2_preview = (financial_summary or {}).get("solar_v2")
+            postes_trecho_calc = (v2_preview["cost"]["posts"] if v2_preview else
+                                  int(np.ceil((2.0 * 1000.0) / DEFAULT_SPACING_M)))
             inv_padrao_trecho = postes_trecho_calc * custo_un_trecho
 
             for i, (_, r) in enumerate(top_segments.head(10).iterrows(), start=1):
@@ -708,11 +710,12 @@ class ReportGenerator:
         # =====================================================================
         # 8. ENGENHARIA, DIMENSIONAMENTO E BALANÇO ENERGÉTICO
         # =====================================================================
-        story.append(Paragraph("8. ENGENHARIA, CONCEITO COMPACTO E BALANÇO ENERGÉTICO", self.custom_styles["h1"]))
+        story.append(Paragraph("8. PRÉ-DIMENSIONAMENTO ENERGÉTICO E LIMITES FOTOMÉTRICOS", self.custom_styles["h1"]))
 
         n_trechos_analisados = len(top_segments)
-        espacamento = DEFAULT_SPACING_M
-        postes_por_trecho = int(np.ceil((2.0 * 1000.0) / espacamento))
+        v2 = (financial_summary or {}).get("solar_v2")
+        espacamento = v2["cost"]["spacing_m"] if v2 else DEFAULT_SPACING_M
+        postes_por_trecho = v2["cost"]["posts"] if v2 else int(np.ceil((2.0 * 1000.0) / espacamento))
         total_postes = n_trechos_analisados * postes_por_trecho
 
         # Cálculo do Balanço Energético Detalhado
@@ -737,12 +740,57 @@ class ReportGenerator:
         <b>Segurança Luminotécnica e Validação Pendente (ABNT NBR 5101:2024):</b><br/>
         A potência de 40 W é hipótese preliminar. Os requisitos de luminância (cd/m²), iluminância (lux), uniformidade e ofuscamento dependem da classe viária e das condições específicas. A conformidade com a ABNT NBR 5101:2024 requer classificação e estudo fotométrico em DIALux evo ou ferramenta equivalente; não foi demonstrada neste projeto.
         """
+        if v2:
+            from solar_v2 import PHOTOMETRY_STATUS, PRICE_STATUS, SOURCE_SUNDATA
+            sc, energy, physical = v2["scenario"], v2["energy"], v2["physical"]
+            eng_p = (f"<b>Cenário ativo V2 {sc.led_w} W — {v2['label']}:</b> iluminação pública solar autônoma, poste {format_pt_br_number(sc.height_m,1)} m; "
+                     f"espaçamento {format_pt_br_number(v2['cost']['spacing_m'],0)} m; LED {sc.led_w} W; "
+                     f"FV {sc.pv_wp} Wp; bateria LiFePO4 {format_pt_br_number(sc.battery_wh,0)} Wh. "
+                     f"Perfil de 4 h a 100%, 4 h a 80%, 4 h a 60% e telemetria de 2 W por 24 h: "
+                     f"{format_pt_br_number(energy['daily_wh'],0)} Wh/dia. "
+                     f"Bateria útil BOL/EOL: {format_pt_br_number(energy['useful_bol_wh'],0)}/"
+                     f"{format_pt_br_number(energy['useful_eol_wh'],0)} Wh; autonomia sem geração: "
+                     f"{format_pt_br_number(energy['autonomy_bol_days'],2)}/"
+                     f"{format_pt_br_number(energy['autonomy_eol_days'],2)} dias. "
+                     f"Com HSP hipotética {format_pt_br_number(energy['hsp'],1)} h e rendimento de geração 80%: "
+                     f"{format_pt_br_number(energy['solar_wh'],0)} Wh/dia; "
+                     f"recuperação após três dias sem geração em {format_pt_br_number(energy['actual_recovery_days'],2)} dias de sol pleno. "
+                     f"Painel: área aproximada {format_pt_br_number(physical['panel_area_m2'],2)} m², "
+                     f"massa aproximada {format_pt_br_number(physical['panel_mass_kg'],1)} kg; "
+                     f"disposição {sc.layout}. Dimensões finais, vento, fundação, acesso de manutenção e compatibilidade elétrica "
+                     f"não verificados. {PHOTOMETRY_STATUS}. Classes M1–M6/C0–C5 exigem classificação real da via; "
+                     f"luminância, iluminância, uniformidade e ofuscamento não foram calculados. Nenhum arquivo IES/LDT ou "
+                     f"estudo DIALux foi fornecido. HSP por local e mês: {SOURCE_SUNDATA}. {PRICE_STATUS}.")
+        else:
+            eng_p = "<b>Cenário histórico 40 W/240 Wp/2.500 Wh (não certificado).</b><br/>" + eng_p
         story.append(Paragraph(eng_p, self.custom_styles["body"]))
 
         # =====================================================================
         # 9. MODELAGEM ORÇAMENTÁRIA MULTI-CENÁRIOS E RETORNO FINANCEIRO
         # =====================================================================
-        story.append(Paragraph("9. MODELAGEM ECONÔMICA E CENÁRIOS COMPARÁVEIS (A a E)", self.custom_styles["h1"]))
+        story.append(Paragraph("9. MODELAGEM ECONÔMICA V2 E ORÇAMENTOS HISTÓRICOS A–E", self.custom_styles["h1"]))
+        if v2:
+            from dataclasses import replace
+            from solar_v2 import SCENARIOS_V2, scenario_cost, solar_balance
+            rows_v2 = [["LED", "Wh/dia", "Bateria Wh", "FV Wp", "EOL dias", "Postes", "CAPEX estimado R$"]]
+            for scx in SCENARIOS_V2.values():
+                scaled = replace(scx, led_w=scx.led_w * v2.get("luminaires_per_pole", 1),
+                                 battery_wh=scx.battery_wh * v2.get("luminaires_per_pole", 1),
+                                 pv_wp=scx.pv_wp * v2.get("luminaires_per_pole", 1))
+                ex = solar_balance(scaled.led_w, scaled.battery_wh, scaled.pv_wp, hsp=energy["hsp"])
+                cx = scenario_cost(scaled, v2["cost"]["length_m"], v2["cost"]["spacing_m"],
+                                   rows=v2["cost"]["rows"])
+                count = cx["posts"] * n_trechos_analisados
+                rows_v2.append([str(scx.led_w), format_pt_br_number(ex["daily_wh"],0),
+                                format_pt_br_number(scaled.battery_wh,0), str(scaled.pv_wp),
+                                format_pt_br_number(ex["autonomy_eol_days"],2),
+                                format_pt_br_int(count), "R$ " + format_pt_br_number(cx["unit"] * count * v2.get("cost_factor", 1), 2)])
+            comparison_v2 = Table(rows_v2, colWidths=[1.3*cm, 2.2*cm, 2.4*cm, 1.7*cm, 2*cm, 1.7*cm, 4.2*cm], repeatRows=1)
+            comparison_v2.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1D4ED8")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("FONTSIZE", (0, 0), (-1, -1), 7),
+                ("GRID", (0, 0), (-1, -1), .3, colors.HexColor("#CBD5E1"))]))
+            story.append(comparison_v2)
+            story.append(Paragraph(f"Valores V2: LED por luminária; {v2.get('luminaires_per_pole',1)} luminária(s) por poste; {v2['cost']['spacing_m']:.0f} m; {v2['cost']['rows']} fileira(s), HSP {format_pt_br_number(energy['hsp'],1)} h; fator de custo {format_pt_br_number(v2.get('cost_factor',1),2)}. Estimativas não cotadas. A–E: histórico comparativo.", self.custom_styles["reference"]))
 
         # Executa comparação dos 5 cenários
         orc_cen = calcular_orcamento_cenarios(
@@ -839,6 +887,31 @@ class ReportGenerator:
         Supervisão remota contínua (telemetria LoRaWAN/NB-IoT a 2W) monitorando tensão da bateria, corrente do painel e integridade do LED. Provisão de OPEX com manutenção preventiva (R$ 500/poste/ano) e reserva para troca de baterias a cada 5 anos (R$ 3.800/un).<br/>
         <i>Aviso Metodológico Obrigatório: Os cálculos representam simulações socioeconômicas conceituais sob taxa social de desconto de 8% a.a. e horizonte de 15 anos. A valoração da vida estatística (VSL) é uma métrica de custo-benefício social e não constitui receita financeira. Não existem postes físicos instalados nesta etapa acadêmica do projeto.</i>
         """
+        if v2:
+            social, vev_record = v2["social"], v2["vev_record"]
+            fin_text = (f"<b>VEV — Valor Estatístico da Vida:</b> R$ {format_pt_br_number(vev_record['valor_original'],2)} "
+                        f"em janeiro de 2022 (SNTT/LabTrans). IPCA/IBGE número-índice: "
+                        f"{format_pt_br_number(vev_record['indice_original'],2)} em {vev_record['data_base_original']} e "
+                        f"{format_pt_br_number(vev_record['indice_destino'],2)} em {vev_record['data_base_destino']}; "
+                        f"VEV atualizado R$ {format_pt_br_number(vev_record['valor_atualizado'],2)}. "
+                        f"VEV aplicado como premissa editável R$ {format_pt_br_number(social['vev'],2)}. "
+                        f"O VEV avalia pequenas reduções de risco populacional; não atribui preço a uma vida individual. "
+                        f"Hipótese de efeito {format_pt_br_number(social['effect']*100,0)}% sobre óbitos noturnos históricos "
+                        f"anualizados em {format_pt_br_number(anos_base,1)} anos: "
+                        f"{format_pt_br_number(social['annual_deaths_avoided'],2)} óbitos potencialmente evitáveis/ano; "
+                        f"benefício condicional R$ {format_pt_br_number(social['annual_benefit'],2)}/ano. "
+                        f"Não foram somados custos de ferimentos, para evitar dupla contagem ou aplicação de parâmetros sem base compatível. "
+                        f"CAPEX R$ {format_pt_br_number(fin['investimento_total'],2)} ({v2['status_cotacao']}); "
+                        f"manutenção anual hipotética R$ {format_pt_br_number(social['annual_opex'],2)}; "
+                        f"reposições da bateria nos anos {', '.join(map(str, social['replacement_years'])) or 'sem reposição no horizonte'}; "
+                        f"desconto {format_pt_br_number(social['discount']*100,1)}% a.a. "
+                        f"em {v2['assumptions'].horizon} anos; VPL social condicional R$ {format_pt_br_number(social['npv'],2)}; "
+                        f"benefício/custo {format_pt_br_number(social['benefit_cost'],2)}. "
+                        "Não há eficácia local demonstrada nem preços de compra confirmados; os resultados não são retorno financeiro realizado.")
+            fin_text += "<br/><b>Sensibilidade nacional (óbitos noturnos nos trechos priorizados):</b> " + " | ".join(
+                f"{row['name']} ({format_pt_br_number(100 * row['effect'], 0)}%): "
+                f"VPL R$ {format_pt_br_number(row['npv'], 2)}" for row in v2["counterfactual"]
+            ) + ". A simulação territorial aplica triagem adicional pelos fatores registrados."
         story.append(KeepTogether([Paragraph(fin_text, self.custom_styles["body"])]))
 
         # Tabela de Cenários de Sensibilidade (Matriz Cenário de Equipamento x Efetividade)
@@ -850,7 +923,7 @@ class ReportGenerator:
             "cenario_c": "Cenário C — Comercial 8m/80W",
             "cenario_e": "Cenário E — 8m/80W + Bateria Reforçada",
         }
-        cen_equip_nome = cen_nome_map.get(cen_equip_id, "Cenário D — Compacto 8m/40W (Base)")
+        cen_equip_nome = f"V2 {v2['scenario'].led_w} W" if v2 else cen_nome_map.get(cen_equip_id, "Cenário D — Compacto 8m/40W (Base)")
         capex_val = float(fin.get("investimento_total", 4000 * 22310.00))
         sensitivity_title = Paragraph(f"<b>Matriz de Sensibilidade de Efetividade (Simulação sob {cen_equip_nome} — CAPEX {format_pt_br_currency(capex_val)}):</b>", self.custom_styles["body"])
         cenarios = fin.get("cenarios", {})
@@ -891,7 +964,6 @@ class ReportGenerator:
         # =====================================================================
         # 10. DISCUSSÃO, LIMITAÇÕES, CONCLUSÕES E REFERÊNCIAS
         # =====================================================================
-        story.append(Paragraph("10. DISCUSSÃO CIENTÍFICA, LIMITAÇÕES E CONCLUSÕES", self.custom_styles["h1"]))
         disc_p = """
         <b>Discussão Teórica:</b> A segurança viária é multifatorial. A iluminação rodoviária adequadamente projetada pode ampliar as condições de visibilidade noturna e favorecer o reconhecimento de obstáculos, usuários e características da via. Sua efetividade depende das condições geométricas, ambientais e operacionais, além do dimensionamento luminotécnico específico. Alcoolemia, fadiga e velocidade também influenciam os desfechos.<br/>
         <b>Limitações Metodológicas Reconhecidas:</b><br/>
@@ -900,12 +972,28 @@ class ReportGenerator:
         3. <b>Natureza Paramétrica das Finanças:</b> Os valores socioeconômicos são premissas provisórias com fonte e atualização pendentes, não correspondendo a faturamento ou caixa financeiro real.<br/>
         <b>Conclusão Condicional e Recomendações:</b> Os dados observacionais da PRF evidenciam que os sinistros noturnos e no amanhecer apresentam severidade e letalidade substancialmente superiores às do pleno dia. As simulações físico-econômicas indicam atratividade socioeconômica favorável sob as premissas de projeto adotadas (horizonte de 15 anos, taxa social de desconto de 8% a.a. e custos unitários do Cenário D). Contudo, a efetiva implantação em escala permanece condicionada a validações complementares indispensáveis: (i) realização de censo físico de iluminação artificial existente nos trechos; (ii) estudos computacionais fotométricos por trecho conforme ABNT NBR 5101:2024; (iii) ensaios geotécnicos e dimensionamento estrutural de fundação; (iv) cotações executivas de fornecedores e logística de instalação; e (v) mensuração empírica do VDMA por segmento. Recomenda-se a execução de projetos-piloto controlados nos primeiros trechos do ranking para aferição empírica do Fator de Modificação de Acidentes (CMF) antes de decisões definitivas de investimento.
         """
-        story.append(KeepTogether([Paragraph(disc_p, self.custom_styles["body"])]))
+        if v2:
+            disc_p = ("A análise PRF/SNV permanece observacional. O balanço energético V2 é reproduzível, mas HSP local mensal, "
+                      "geometria, refletância, fotometria IES/LDT, vento, fundação, compatibilidade elétrica, cotação executiva "
+                      "e efeito causal local não foram verificados. Os custos são estimativas não cotadas e a hipótese de benefício "
+                      "social apenas ilustra sensibilidade; VPL positivo não autoriza afirmar eficácia ou implantação. "
+                      "Não houve instalação física, ensaio de campo ou simulação DIALux. A literatura FHWA não prova eficácia "
+                      "nos trechos selecionados.")
+        story.append(KeepTogether([
+            Paragraph("10. DISCUSSÃO CIENTÍFICA, LIMITAÇÕES E CONCLUSÕES", self.custom_styles["h1"]),
+            Paragraph(disc_p, self.custom_styles["body"]),
+        ]))
 
         reference_block = [Paragraph("11. REFERÊNCIAS BIBLIOGRÁFICAS E BASES OFICIAIS", self.custom_styles["h1"])]
         for ref in REFERENCES:
             ref_str = f"• <b>{ref['titulo']}</b>. {ref['instituicao']}, {ref['ano']}. <link href=\"{ref['url']}\" color=\"#1769aa\">Acesso à fonte</link>. Consultado em: 29 out. 2026."
             reference_block.append(Paragraph(ref_str, self.custom_styles["reference"]))
+        if v2:
+            reference_block.extend([
+                Paragraph(f"• <b>VEV SNTT/LabTrans, janeiro de 2022.</b> <link href=\"{vev_record['fonte']}\" color=\"#1769aa\">Fonte oficial</link>.", self.custom_styles["reference"]),
+                Paragraph(f"• <b>IPCA/IBGE, tabela 1737, variável 2266, janeiro de 2022 e {vev_record['data_base_destino']}.</b> <link href=\"{vev_record['fonte_indice']}\" color=\"#1769aa\">Série oficial</link>.", self.custom_styles["reference"]),
+                Paragraph(f"• <b>SunData/CRESESB.</b> <link href=\"{SOURCE_SUNDATA}\" color=\"#1769aa\">Irradiação por local e mês</link>; HSP do cenário permanece hipótese.", self.custom_styles["reference"]),
+            ])
         story.append(KeepTogether(reference_block))
 
         doc.build(story)

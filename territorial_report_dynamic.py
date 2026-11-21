@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from html import escape
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from io import BytesIO
 import re
 import textwrap
@@ -17,8 +19,8 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
 from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from territorial_case import indicators
-from territorial_science import mechanism_table, phase_severity, scientific_summary
+from territorial_case import indicators, municipal_audit_text
+from territorial_science import mechanism_table, phase_severity, scientific_summary, economic_table, economic_caption, annual_phase_counts
 from territorial_science import mortality_explanation
 from ptbr_text import quantity
 from territorial_road_audit import SOURCE as ROAD_SOURCE, road_geojson
@@ -28,6 +30,56 @@ def _n(value, digits=0):
     if value is None or pd.isna(value):
         return "Não estimável"
     return f"{value:,.{digits}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def report_table(frame, style, widths):
+    rows = [[Paragraph(escape(str(value)), style) for value in row]
+            for row in [list(frame.columns), *frame.itertuples(index=False, name=None)]]
+    table = Table(rows, colWidths=[value * cm for value in widths], repeatRows=1, hAlign="LEFT")
+    table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#DBEAFE")),
+                               ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F1F5F9")]),
+                               ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+    return table
+
+
+def economic_report_table(finance, style):
+    columns = {"Redução": "%", "Óbitos evitados no período": "Óbitos evitados",
+               "Benefício no período (R$)": "Benefício no período (R$)",
+               "Equilíbrio descontado (anos)": "Equilíbrio (anos)"}
+    compact = ParagraphStyle("EconomicCell", parent=style, fontSize=7, leading=9, splitLongWords=False)
+    return report_table(economic_table(finance).rename(columns=columns), compact,
+                        [2.25, 1.0, 1.85, 2.65, 2.55, 2.65, 1.05, 1.7])
+
+
+def report_date():
+    return datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y")
+
+
+def economic_figure(finance):
+    from matplotlib.figure import Figure
+    import numpy as np
+
+    assumptions = finance["assumptions"]
+    fig = Figure(figsize=(7.5, 2.6), layout="constrained")
+    benefits, trajectory = fig.subplots(1, 2)
+    scenarios = finance["counterfactual"]
+    palette = ["#64748B", "#0F766E", "#1D4ED8", "#7C3AED"]
+    benefits.bar([f"{row['effect']:.0%}" for row in scenarios],
+                 [row["annual_benefit"] / 1e6 for row in scenarios], color=palette)
+    benefits.set(title="Benefício social anual", xlabel="Redução hipotética", ylabel="R$ milhões/ano")
+    years = np.arange(assumptions.horizon + 1)
+    for row, color in zip(scenarios, palette):
+        balance = np.cumsum(np.asarray(row["flows"]) / (1 + assumptions.discount) ** years)
+        trajectory.plot(years, balance / 1e6, color=color, label=f"{row['effect']:.0%}")
+    trajectory.axhline(0, color="#334155", linestyle="--", linewidth=.8)
+    trajectory.set(title="VPL acumulado e equilíbrio", xlabel="Ano da projeção", ylabel="R$ milhões")
+    trajectory.legend(fontsize=7, ncols=2)
+    fig.suptitle(f"Simulação V2 · {finance['years_observed']} anos de PRF · horizonte {assumptions.horizon} anos",
+                 fontsize=10)
+    buffer = BytesIO()
+    fig.savefig(buffer, format="png", dpi=150)
+    buffer.seek(0)
+    return Image(buffer, width=15.1 * cm, height=5.23 * cm)
 
 
 def _segment_name(name: str) -> str:
@@ -114,6 +166,7 @@ def generate_selected_territory_report(
     data: pd.DataFrame, national: pd.DataFrame, meta: dict, flags: pd.DataFrame,
     ranking: pd.DataFrame, finance: dict, road_summary: dict | None = None,
     historical_summary: dict | None = None, selected_segments: pd.DataFrame | None = None,
+    ibge_audit: pd.DataFrame | None = None,
 ) -> bytes:
     """Usa exclusivamente o recorte ativo para resultados e custos."""
     name, uf = meta["nome"], meta.get("uf")
@@ -142,13 +195,22 @@ def generate_selected_territory_report(
         story.append(KeepTogether(block))
 
     method = str(meta.get("metodo", ""))
+    section("Resumo executivo", f"Geração: {report_date()}. {quantity(local['acidentes'], 'ocorrência única')} no recorte. "
+            "Priorização exploratória de segmentos e simulação de iluminação solar sob hipóteses explícitas.")
     section("1. Identificação e fonte", f"{name}; microdados de acidentes da PRF carregados no dashboard. {method[:1].upper() + method[1:]}.")
     section("2. Problema observado", f"{quantity(local['acidentes'], 'ocorrência única')}, {quantity(local['obitos'], 'óbito')} e {quantity(local['feridos_graves'], 'ferido grave')} no recorte.")
     section("3. Metodologia", "Deduplicação por ID de ocorrência; causas relacionais como associações não exclusivas. Coordenadas municipais confrontadas com a Malha IBGE 2025 quando disponível.")
-    road_text = "; ".join(f"{status}: {count}" for status, count in road_summary.items()) if road_summary else "não verificada neste recorte"
+    road_text = (road_summary.get("Resumo") or "; ".join(f"{status}: {count}" for status, count in road_summary.items())) if road_summary else "SNV contemporâneo não verificado neste recorte"
     historical_text = "; ".join(f"{status}: {count}" for status, count in historical_summary.items()) if historical_summary else "não realizada neste recorte"
-    section("4. Auditoria geográfica", f"Método: {meta.get('metodo', 'não informado')}. Referência SNV 202507A: {road_text}. Confronto com versões históricas por mês de referência: {historical_text}. Datas exatas de publicação e abertura operacional não verificadas; proximidade não confirma pista.")
+    section("4. Auditoria geográfica", f"Método: {meta.get('metodo', 'não informado')}. {road_text.rstrip('.')}. Confronto com versões históricas por mês de referência: {historical_text}. Datas exatas de publicação e abertura operacional não verificadas; proximidade não confirma pista.")
+    if ibge_audit is not None:
+        story.append(Paragraph(escape(municipal_audit_text(national, ibge_audit)), styles["TerritoryBody"]))
     section("5. Indicadores", f"Plena noite: {_n(local['noturnos'])}; pleno dia: {_n(local['diurnos'])}; acidentes fatais: {_n(local['acidentes_fatais'])}; feridos leves: {_n(local['feridos_leves'])}; óbitos por 100 acidentes: {_n(local['obitos_por_100'], 2)}.")
+    annual = annual_phase_counts(data)
+    if not annual.empty:
+        section("5a. Evolução anual observada", "Fonte: PRF. Contagens de ocorrências únicas e pessoas mortas em todas as fases.")
+        story.append(report_table(annual.groupby("ano", observed=True)[["Acidentes", "Óbitos"]].sum().reset_index(),
+                                  styles["TerritoryBody"], [2, 3, 3]))
     if national["uf"].dropna().nunique() == 27:
         section("6. Referência nacional", f"Brasil na base carregada: {quantity(country['acidentes'], 'acidente')}, {quantity(country['obitos'], 'óbito')}. São dados contextuais, não resultados de {name}.")
     else:
@@ -167,9 +229,17 @@ def generate_selected_territory_report(
         for phase in ("Plena Noite", "Pleno dia", "Amanhecer", "Anoitecer")),
         "Fases com menos de 20 acidentes têm amostra pequena; suas taxas são instáveis." if (not phases.empty and phases["Acidentes"].lt(20).any()) else "Taxas descritivas, sem ajuste por exposição ao tráfego.")
     rows = [["Fase", "Fator", "N", "Denom.", "%", "Óbitos"]]
+    if not phases.empty:
+        displayed = phases[["Fase", "Acidentes", "Acidentes fatais", "Óbitos", "Feridos graves",
+                            "Fatalidade (%)", "Óbitos por 100 acidentes"]].copy()
+        for col in ("Fatalidade (%)", "Óbitos por 100 acidentes"):
+            displayed[col] = displayed[col].map(lambda value: _n(value, 2))
+        story.append(report_table(displayed, styles["TerritoryBody"], [2.5, 2, 2.3, 1.5, 2, 2.2, 2.8]))
     table_data = mechanism_table(flags)
-    for item in table_data.itertuples(index=False):
-        rows.append([str(item[0]), str(item[1]), str(item[2]), str(item[3]), _n(item[4], 1), str(item[6])])
+    for item in table_data.to_dict("records"):
+        rows.append([item["Fase"], item["Fator registrado"], str(item["Ocorrências associadas"]),
+                     str(item["Denominador de acidentes"]), _n(item["Participação (%)"], 1),
+                     str(item["Pessoas mortas"])])
     section("8. Fatores registrados por fase", "As linhas de causas podem se sobrepor; os denominadores são acidentes únicos de cada fase.")
     table = Table(rows, colWidths=[2.0*cm, 4.5*cm, 1.1*cm, 1.6*cm, 1.2*cm, 1.2*cm], repeatRows=1)
     table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1D4ED8")),
@@ -198,7 +268,22 @@ def generate_selected_territory_report(
                                            ("GRID", (0, 0), (-1, -1), .25, colors.HexColor("#CBD5E1"))]))
         story.append(ranking_table)
         section("10a. Legenda SNV", "P = correspondência espacial plausível, sem confirmação histórica; D = divergência identificada; I = informação insuficiente. Nenhum segmento foi certificado operacionalmente.")
-    section("11. Custos condicionais", (f"{quantity(finance['segmentos'], 'segmento')}, {_n(finance['extensao_km'],1)} km geométricos, {quantity(finance['postes'], 'poste')} {'hipotético' if finance['postes'] == 1 else 'hipotéticos'}, CAPEX R$ {_n(finance['capex'],2)}. Espaçamento longitudinal não substitui projeto luminotécnico." if finance else "Nenhum segmento selecionado para custo."))
+    cost_text = (f"{quantity(finance['segmentos'], 'segmento')}, {_n(finance['extensao_km'],1)} km geométricos, {quantity(finance['postes'], 'poste')} {'hipotético' if finance['postes'] == 1 else 'hipotéticos'}, CAPEX R$ {_n(finance['capex'],2)}. Espaçamento longitudinal não substitui projeto luminotécnico." if finance else "Nenhum segmento selecionado para custo.")
+    if finance and finance.get("energy_v2"):
+        energy = finance["energy_v2"]
+        cost_text += (f" {finance['cenario']}: LED {_n(energy['led_w'])} W, FV {_n(energy['pv_wp'])} Wp, bateria {_n(energy['battery_wh'])} Wh; "
+                      f"consumo {_n(energy['daily_wh'])} Wh/dia, autonomia EOL {_n(energy['autonomy_eol_days'],2)} dias, "
+                      f"recuperação após três dias sem geração em {_n(energy['actual_recovery_days'],2)} dias de sol pleno. "
+                      f"{finance['price_status']}. {finance['photometry_status']}. Estrutura, vento, fundação e compatibilidade elétrica não verificados. "
+                      f"Disposição de postes {finance['pole_layout']}; fator de custo {_n(finance['cost_factor'],2)}. "
+                      f"HSP {_n(energy['hsp'],1)} h é hipótese. Poste {_n(finance['scenario_v2'].height_m,1)} m, "
+                      f"espaçamento {_n(finance['espacamento_m'],1)} m e {finance['luminaires_per_pole']} luminária(s) por poste. "
+                      "Iluminação pública solar autônoma. Consultar SunData/CRESESB por local e mês.")
+    section("11. Custos condicionais", cost_text)
+    if finance.get("counterfactual"):
+        section("11b. Simulação do benefício social", economic_caption(finance))
+        story.append(economic_report_table(finance, styles["TerritoryBody"]))
+        story.append(economic_figure(finance))
     if finance and selected_segments is not None and not selected_segments.empty:
         section("11a. Segmentos incluídos no custo", "; ".join(_segment_name(item) for item in selected_segments["trecho_id"]))
     section("12. Limitações", "Sem lux, inventário de iluminação, volume de tráfego, residência das vítimas ou confirmação da situação histórica de cada pista. A análise é observacional e não demonstra causalidade.")
@@ -210,5 +295,9 @@ def generate_selected_territory_report(
             "FHWA, Nighttime Visibility: https://highways.dot.gov/safety/other/visibility/nighttime-visibility-overview")
     buffer = BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=1.7*cm, rightMargin=1.7*cm, topMargin=1.7*cm, bottomMargin=1.7*cm)
-    doc.build(story)
+    def footer(canvas, document):
+        canvas.setFont("Helvetica", 8)
+        canvas.drawRightString(A4[0] - 1.7 * cm, 1 * cm, f"Página {document.page}")
+
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
     return buffer.getvalue()

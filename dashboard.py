@@ -7,8 +7,11 @@ segmentação de trechos, mapa, viabilidade econômica e protótipo 3D.
 
 import os
 import gc
+import math
+import json
 import time
 import threading
+from dataclasses import replace
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from typing import Optional, Dict, Any
@@ -57,6 +60,10 @@ from financial_model import calcular_orcamento_cenarios, calcular_balanco_energe
 from pathlib import Path
 from folium.plugins import MarkerCluster
 from pdf_generator import ReportGenerator, format_pt_br_currency, format_pt_br_number
+from solar_v2 import (SCENARIOS_V2, PHOTOMETRY_STATUS, PRICE_STATUS, SOURCE_SUNDATA,
+                      hsp_sensitivity, physical_screen, scenario_cost, solar_balance,
+                      social_cashflow, vev_ipca_record, electrical_compatibility)
+from solar_v2 import PRIMARY_V2, REDUCTIONS, SocialAssumptions, scenario_label
 
 PDF_GENERATION_LOCK = threading.Lock()
 
@@ -1438,29 +1445,84 @@ def _render_trechos_financas_full(analyzer: AccidentAnalyzer) -> None:
     """Painel completo, calculado apenas quando este módulo é selecionado."""
     started = time.perf_counter(); data = analyzer.filtered_data
     st.subheader("Priorização de Trechos Críticos e Viabilidade de Iluminação Solar")
+    active = st.session_state.get("active_v2_params", {})
+    social_defaults = active.get("economics", SocialAssumptions())
+    scenario_options = [PRIMARY_V2, "v2_40", "v2_100", "v2_150", "v2_200", *CENARIOS_ORCAMENTO]
     with st.form("trechos_local_controls"):
         a, b, c, d = st.columns(4)
-        spacing = a.slider("Espaçamento entre postes (m)", 20, 100, DEFAULT_SPACING_M, 5)
+        spacing = a.number_input("Espaçamento entre postes (m)", 20.0, 100.0,
+                                 float(active.get("spacing", SCENARIOS_V2[PRIMARY_V2].spacing_m)), 5.0)
         length = b.slider("Extensão do trecho (km)", .5, 10., DEFAULT_COMPRIMENTO_TRECHO_KM, .5)
         ranking_mode = c.selectbox("Critério de priorização", ["iluminacao_solar", "geral"], format_func=lambda x: "Iluminação solar" if x == "iluminacao_solar" else "Gravidade geral")
-        scenario = d.selectbox("Cenário de equipamento", ["cenario_d", "cenario_a", "cenario_b", "cenario_c", "cenario_e"], format_func=lambda x: {"cenario_a":"A — Meta histórica", "cenario_b":"B — Comercial 6 m / 40 W", "cenario_c":"C — Comercial 8 m / 80 W", "cenario_d":"D — Compacto 8 m / 40 W", "cenario_e":"E — Bateria reforçada"}[x])
+        scenario = d.selectbox("Cenário de equipamento", scenario_options,
+                               index=scenario_options.index(active.get("scenario", PRIMARY_V2)),
+                               format_func=lambda x: scenario_label(x) if x in SCENARIOS_V2 else CENARIOS_ORCAMENTO[x]["nome"] + " (histórico)")
+        hsp = st.number_input("HSP hipotética (h/dia)", min_value=1.0, max_value=8.0, value=float(active.get("hsp", 4.5)), step=0.1, help="Consultar SunData/CRESESB por coordenada e mês antes de projeto.")
+        height = st.number_input("Altura exploratória do poste (m)", min_value=4.0, max_value=16.0, value=float(active.get("height", 8)), step=0.5)
+        effect = st.slider("Redução hipotética de óbitos noturnos (%)", 0, 50, 35, 5, help="Sensibilidade condicional; não é eficácia observada localmente.") / 100
+        discount = st.number_input("Taxa social de desconto hipotética (% a.a.)", min_value=0.0, max_value=30.0, value=float(social_defaults.discount * 100), step=0.5) / 100
+        vev = st.number_input("VEV aplicado (R$)", min_value=1.0, value=social_defaults.vev, step=10000.0)
+        economics = replace(social_defaults, vev=vev, discount=discount)
+        vev_factor = 1.0
+        cost_factor = st.slider("Sensibilidade dos custos (%)", 50, 200, round(active.get("cost_factor", 1) * 100), 10) / 100
+        with st.expander("Geometria e ficha luminotécnica para estudo posterior"):
+            road_width = st.number_input("Largura da via (m)", 3.0, 40.0, 7.0, 0.5)
+            lanes = st.number_input("Faixas de tráfego", 1, 8, 2)
+            shoulders = st.number_input("Acostamentos (m, cada lado)", 0.0, 10.0, 1.0, 0.5)
+            layouts = ["unilateral", "bilateral", "central"]
+            pole_layout = st.selectbox("Disposição dos postes", layouts, index=layouts.index(active.get("pole_layout", "unilateral")))
+            luminaires_per_pole = st.number_input("Luminárias por poste", 1, 4, active.get("luminaires_per_pole", 1))
+            efficacy = st.number_input("Eficácia real da luminária (lm/W, se documentada)", 0.0, 250.0, 0.0, 1.0)
+            cct = st.number_input("Temperatura de cor (K, se documentada)", 0, 6500, 0, 100)
+            distribution = st.text_input("Distribuição fotométrica")
+            maintenance_factor = st.number_input("Fator de manutenção hipotético", 0.1, 1.0, 0.8, 0.05)
+            road_class = st.text_input("Classe M/C, somente se determinada")
+            ies_ldt = st.text_input("Arquivo IES/LDT (referência, se disponível)")
+            manufacturer = st.text_input("Fabricante da luminária")
+            model = st.text_input("Modelo da luminária")
         update = st.form_submit_button("Atualizar análise")
-    params = st.session_state.setdefault("trechos_params", {"spacing": spacing, "length": length, "mode": ranking_mode, "scenario": scenario})
-    if update: params.update({"spacing": spacing, "length": length, "mode": ranking_mode, "scenario": scenario})
+    selected = {"spacing": spacing, "length": length, "mode": ranking_mode, "scenario": scenario, "hsp": hsp,
+                "height": height, "effect": effect, "discount": discount, "vev_factor": vev_factor, "economics": economics,
+                "cost_factor": cost_factor, "road_width": road_width, "lanes": lanes, "shoulders": shoulders,
+                "pole_layout": pole_layout, "luminaires_per_pole": luminaires_per_pole,
+                "efficacy": efficacy, "cct": cct, "distribution": distribution,
+                "maintenance_factor": maintenance_factor, "road_class": road_class,
+                "ies_ldt": ies_ldt, "manufacturer": manufacturer, "model": model}
+    params = st.session_state.setdefault("trechos_params", selected)
+    if update:
+        params.update(selected)
+        for field in ("scenario", "spacing", "hsp", "height", "luminaires", "pole_layout", "cost_factor"):
+            st.session_state.pop(f"territory_{field}", None)
+    elif active:
+        params.update({key: active[key] for key in ("scenario", "spacing", "hsp", "height",
+                      "luminaires_per_pole", "pole_layout", "cost_factor", "economics") if key in active})
+    st.session_state["active_v2_params"] = dict(params)
     signature = (len(data), tuple(data.get("id", pd.Series(dtype=str)).head(50).astype(str)), tuple(params.values()))
     cached = st.session_state.get("trechos_full_cache")
     if cached and cached[0] == signature: top, summary = cached[1], cached[2]
     else:
         with st.spinner("Calculando ranking e viabilidade para o cenário ativo..."):
-            top, summary = analyzer.analyze_top_n(data, top_n=100, comprimento_km=params["length"], spacing_m=params["spacing"], criterio_ranking=params["mode"], cenario_id=params["scenario"])
+            ranking_scenario = params["scenario"] if params["scenario"] in CENARIOS_ORCAMENTO else "cenario_d"
+            top, summary = analyzer.analyze_top_n(data, top_n=100, comprimento_km=params["length"], spacing_m=params["spacing"], criterio_ranking=params["mode"], cenario_id=ranking_scenario)
+            if params["scenario"] in SCENARIOS_V2 and not top.empty:
+                top, summary = _v2_financial_summary(top, summary, scenario_id=params["scenario"], spacing_m=params["spacing"], length_km=params["length"], hsp=params["hsp"], height_m=params["height"], effect=params["effect"], discount=params["discount"], vev_factor=params["vev_factor"], cost_factor=params["cost_factor"], pole_layout=params["pole_layout"], luminaires_per_pole=params["luminaires_per_pole"], assumptions=params["economics"])
         st.session_state["trechos_full_cache"] = (signature, top, summary)
     if top.empty: st.warning("Não há ocorrências com BR e marco quilométrico elegíveis para o ranking."); return
+    if summary.get("solar_v2"):
+        v2 = summary["solar_v2"]; e = v2["energy"]; p = v2["physical"]
+        st.info(f"V2 {v2['base_led_w']} W por luminária × {v2['luminaires_per_pole']} | consumo {format_pt_br_number(e['daily_wh'],0)} Wh/dia | bateria {format_pt_br_number(e['battery_wh'],0)} Wh | FV {format_pt_br_number(e['pv_wp'],0)} Wp | autonomia EOL {format_pt_br_number(e['autonomy_eol_days'],2)} dias | recuperação {format_pt_br_number(e['actual_recovery_days'],2)} dias. {PRICE_STATUS}. {PHOTOMETRY_STATUS}.")
+        st.caption(f"FV: área aproximada {format_pt_br_number(p['panel_area_m2'],2)} m² e massa {format_pt_br_number(p['panel_mass_kg'],1)} kg sob hipóteses de 20% de eficiência e 12 kg/m². Vento, fixação, fundação, manutenção em altura e compatibilidade elétrica não verificados. HSP é hipótese; fonte por local/mês: {SOURCE_SUNDATA}.")
+        st.caption(f"VEV aplicado como premissa editável: {format_pt_br_currency(v2['social']['vev'])}. "
+                   f"Referência IPCA {v2['vev_record']['data_base_destino']}: {format_pt_br_currency(v2['vev_record']['valor_atualizado'])}. "
+                   f"Fator de custo {format_pt_br_number(v2['cost_factor'],2)}. Benefícios são condicionais.")
     dim = summary.get("dimensionamento", {}); vidas = summary.get("vidas_salvas_ano", 0)
+    def _years_display(value):
+        return f"{format_pt_br_number(value, 2)} anos" if value is not None and math.isfinite(value) else "não alcançado no horizonte"
     st.markdown("#### 1. Resumo financeiro do cenário selecionado")
-    values = [("Extensão contemplada", f"{len(top) * params['length']:.1f} km"), ("Postes por trecho", f"{dim.get('postes_por_trecho', 0):,}"), ("Total de postes", f"{dim.get('total_postes', 0):,}"), ("CAPEX", format_pt_br_currency(summary.get("investimento_total", 0))), ("OPEX anual", format_pt_br_currency(summary.get("opex_anual", summary.get("dimensionamento", {}).get("opex_anual", 0)))), ("Benefício bruto anual", format_pt_br_currency(summary.get("economia_anual", 0))), ("Benefício líquido anual", format_pt_br_currency(summary.get("economia_liquida_anual", 0))), ("VPL social", format_pt_br_currency(summary.get("vpl", 0))), ("TIR social", f"{(summary.get('tir') or 0) * 100:.2f}% a.a."), ("Payback simples", f"{summary.get('payback_simples_anos', 0):.2f} anos"), ("Payback descontado", f"{summary.get('payback_descontado_anos', 0):.2f} anos"), ("Óbitos potencialmente evitáveis/ano", f"{vidas:.1f} (simulação)")]
+    values = [("Extensão contemplada", f"{len(top) * params['length']:.1f} km"), ("Postes por trecho", f"{dim.get('postes_por_trecho', 0):,}"), ("Total de postes", f"{dim.get('total_postes', 0):,}"), ("CAPEX", format_pt_br_currency(summary.get("investimento_total", 0))), ("OPEX anual", format_pt_br_currency(summary.get("opex_anual", summary.get("dimensionamento", {}).get("opex_anual", 0)))), ("Benefício bruto anual", format_pt_br_currency(summary.get("economia_anual", 0))), ("Benefício líquido anual", format_pt_br_currency(summary.get("economia_liquida_anual", 0))), ("VPL social", format_pt_br_currency(summary.get("vpl", 0))), ("TIR social", f"{(summary.get('tir') or 0) * 100:.2f}% a.a." if summary.get("tir") is not None else "não calculável"), ("Payback simples", _years_display(summary.get('payback_simples_anos'))), ("Payback descontado", _years_display(summary.get('payback_descontado_anos'))), ("Óbitos potencialmente evitáveis/ano", f"{vidas:.1f} (simulação)")]
     for row in range(0, len(values), 4):
         for col, (label, value) in zip(st.columns(4), values[row:row+4]): col.metric(label, value)
-    st.caption("O benefício líquido é uma média anual que inclui a provisão de reposições. A manutenção anual é o OPEX ordinário; reposições ocorrem nos anos previstos. A redução de 35% corresponde a CMF 0,65 para o desfecho modelado. A aplicação proporcional aos óbitos é uma hipótese adicional exploratória, não eficácia comprovada.")
+    st.caption("V2: benefícios condicionais usam apenas óbitos noturnos e VEV atualizado; reposição de bateria a cada cinco anos, manutenção anual e taxa de desconto indicada. Não há eficácia local comprovada. Contagem de postes = teto(extensão/espaçamento) por fileira, sujeita a extremos e obstáculos. Custos V2 são estimativas não cotadas. Cenários A–E preservam premissas históricas.")
     st.markdown("#### 2. Ranking de trechos críticos")
     count = st.segmented_control("Quantidade exibida", [10, 20, 50, 100], default=20, key="top_segments_count") or 20
     rank_metric = st.selectbox("Métrica do gráfico de priorização", ["Acidentes noturnos", "Óbitos noturnos", "Feridos graves", "Pontuação de prioridade"], key="ranking_metric")
@@ -1493,10 +1555,26 @@ def _render_trechos_financas_full(analyzer: AccidentAnalyzer) -> None:
     st.markdown("#### 5. Memória de cálculo e engenharia solar")
     deaths = float(top.get("mortos_noturno", pd.Series(dtype=float)).sum()); years = summary.get("anos_base", 1) or 1
     with st.expander("Memória de cálculo científico", expanded=False): st.markdown(f"Óbitos noturnos históricos: **{deaths:.0f}**; horizonte: **{years:.1f} anos**; baseline anualizado: **{deaths/years:.1f} óbitos/ano**; hipótese CMF: **35%**; projeção condicional: **{vidas:.1f} óbitos potencialmente evitáveis/ano**. CAPEX: **{format_pt_br_currency(summary.get('investimento_total',0))}**; benefício bruto/líquido: **{format_pt_br_currency(summary.get('economia_anual',0))} / {format_pt_br_currency(summary.get('economia_liquida_anual',0))}**; VPL, TIR e payback constam dos cards do cenário ativo.")
-    energy = calcular_balanco_energetico_detalhado()
-    with st.expander("Balanço energético e autonomia", expanded=False): st.markdown(f"LED: **{energy['consumo_led_wh']:.0f} Wh/noite**; telemetria: **{energy['consumo_telemetria_wh']:.0f} Wh/dia**; bateria útil BOL/EOL: **{energy['capacidade_util_bol_wh']:.0f}/{energy['capacidade_util_eol_wh']:.0f} Wh**; autonomia BOL/EOL: **{energy['autonomia_zero_sol_bol_noites']:.2f}/{energy['autonomia_zero_sol_eol_noites']:.2f} noites**; geração solar plena/nublada: **{energy['geracao_solar_sol_pleno_wh']:.0f}/{energy['geracao_solar_dia_nublado_wh']:.0f} Wh/dia**; recuperação: **{energy['dias_recarga_apos_3_noites']:.1f} dias**. {energy['status_aviso']}")
+    energy = summary["solar_v2"]["energy"] if summary.get("solar_v2") else calcular_balanco_energetico_detalhado()
+    with st.expander("Balanço energético e autonomia", expanded=False):
+        if summary.get("solar_v2"):
+            st.markdown(f"LED: **{format_pt_br_number(energy['led_wh'],0)} Wh/noite**; telemetria: **{format_pt_br_number(energy['telemetry_wh'],0)} Wh/dia**; bateria útil BOL/EOL: **{format_pt_br_number(energy['useful_bol_wh'],0)}/{format_pt_br_number(energy['useful_eol_wh'],0)} Wh**; autonomia BOL/EOL: **{format_pt_br_number(energy['autonomy_bol_days'],2)}/{format_pt_br_number(energy['autonomy_eol_days'],2)} dias**; geração solar: **{format_pt_br_number(energy['solar_wh'],0)} Wh/dia**; déficit nublado: **{format_pt_br_number(energy['cloud_deficit_wh'],0)} Wh/dia**; recuperação após 3 dias sem sol: **{format_pt_br_number(energy['actual_recovery_days'],2)} dias**.")
+            st.dataframe(pd.DataFrame([{"HSP hipotética": h, "Geração Wh/dia": round(v["solar_wh"]), "Saldo Wh/dia": round(v["surplus_wh"]), "Recuperação dias": round(v["actual_recovery_days"], 2)} for h,v in hsp_sensitivity(summary["solar_v2"]["scenario"]).items()]), hide_index=True)
+        else:
+            st.markdown(f"Cenário histórico: LED {energy['consumo_led_wh']:.0f} Wh/noite; bateria útil BOL/EOL {energy['capacidade_util_bol_wh']:.0f}/{energy['capacidade_util_eol_wh']:.0f} Wh.")
     with st.expander("Segurança luminotécnica", expanded=False): st.warning("A autonomia energética não comprova atendimento à ABNT NBR 5101:2024. São necessários estudo fotométrico, classificação da via, uniformidade, controle de ofuscamento e geometria de instalação.")
-    st.markdown("#### 6. Cenários orçamentários A–E e sensibilidade")
+    st.markdown("#### 6. Comparação V2 e orçamentos históricos A–E")
+    v2_rows = []
+    for key, sc in SCENARIOS_V2.items():
+        scaled = replace(sc, led_w=sc.led_w * params["luminaires_per_pole"],
+                         battery_wh=sc.battery_wh * params["luminaires_per_pole"],
+                         pv_wp=sc.pv_wp * params["luminaires_per_pole"])
+        ev = solar_balance(scaled.led_w, scaled.battery_wh, scaled.pv_wp, hsp=params["hsp"])
+        cv = scenario_cost(scaled, params["length"] * 1000, params["spacing"],
+                           rows=2 if params["pole_layout"] == "bilateral" else 1)
+        v2_rows.append({"Cenário": key, "LED W/poste": scaled.led_w, "Consumo Wh/dia": ev["daily_wh"], "Bateria Wh": scaled.battery_wh, "FV Wp": scaled.pv_wp, "Autonomia EOL dias": ev["autonomy_eol_days"], "Espaçamento m": params["spacing"], "Postes": cv["posts"] * len(top), "CAPEX estimado R$": cv["unit"] * cv["posts"] * len(top) * params["cost_factor"], "Cotação": PRICE_STATUS})
+    present_dataframe(pd.DataFrame(v2_rows))
+    st.caption("Comparação V2 usa a geometria, quantidade de luminárias, HSP e fator de custo ativos. Composição paramétrica interna, sem cotação de fabricante/SICRO/SINAPI. Os valores A–E abaixo são históricos para comparação.")
     multi = calcular_orcamento_cenarios(top, len(top), params["length"], params["spacing"], years, EFFECTIVENESS_PARAMS["reducao_acidentes_noturnos"], FINANCIAL_PARAMS["taxa_desconto_anual"], FINANCIAL_PARAMS["vida_util_anos"]); scenarios = multi.get("comparativo_df", pd.DataFrame())
     if not scenarios.empty:
         present_dataframe(scenarios)
@@ -1620,6 +1698,66 @@ def _financial_results(analyzer: AccidentAnalyzer) -> tuple[pd.DataFrame, Dict[s
     return top, summary
 
 
+def _v2_financial_summary(top: pd.DataFrame, legacy: Dict[str, Any], *, scenario_id: str = "v2_80",
+                          spacing_m: float = 35, length_km: float = 2, hsp: float = 4.5,
+                          height_m: float = 8, effect: float = 0.35,
+                          discount: float = 0.08, vev_factor: float = 1.0,
+                          cost_factor: float = 1.0, pole_layout: str = "unilateral",
+                          luminaires_per_pole: int = 1,
+                          assumptions: SocialAssumptions | None = None) -> tuple[pd.DataFrame, Dict[str, Any]]:
+    """Reuse the audited ranking while replacing only V2 cost/energy assumptions."""
+    base = SCENARIOS_V2[scenario_id]
+    scenario = replace(base, led_w=base.led_w * luminaires_per_pole,
+                       battery_wh=base.battery_wh * luminaires_per_pole,
+                       pv_wp=base.pv_wp * luminaires_per_pole, height_m=height_m)
+    energy = solar_balance(scenario.led_w, scenario.battery_wh, scenario.pv_wp, hsp=hsp)
+    per_segment = scenario_cost(scenario, length_km * 1000, spacing_m,
+                                rows=2 if pole_layout == "bilateral" else 1)
+    posts = per_segment["posts"] * len(top)
+    capex = per_segment["unit"] * posts * cost_factor
+    replacement = next(row["preco"] for row in per_segment["components"] if row["componente"] == "bateria_lifepo4")
+    years_observed = max(float(legacy.get("anos_base") or 1), 0.1)
+    deaths = float(top["mortos_noturno"].sum()) if "mortos_noturno" in top else 0
+    assumptions = assumptions or SocialAssumptions(vev=vev_ipca_record()["valor_atualizado"] * vev_factor,
+                                                   discount=discount)
+    flow_inputs = dict(capex=capex, posts=posts, observed_deaths=deaths,
+                       years_observed=years_observed, discount=assumptions.discount,
+                       vev=assumptions.vev, years=assumptions.horizon,
+                       battery_replacement_per_post=replacement * cost_factor,
+                       maintenance_per_post=500 * cost_factor, residual=assumptions.residual,
+                       replacement_interval=assumptions.replacement_interval,
+                       first_replacement=assumptions.first_replacement)
+    social = social_cashflow(effect=effect, **flow_inputs)
+    updated_top = top.copy(deep=False)
+    updated_top["investimento_trecho"] = per_segment["capex"] * cost_factor
+    if "mortos_noturno" in updated_top:
+        updated_top["economia_anual_trecho"] = updated_top["mortos_noturno"] / years_observed * effect * social["vev"]
+    summary = dict(legacy)
+    summary.update({"cenario_id": scenario_id, "custo_unitario_poste": per_segment["unit"] * cost_factor,
+                    "investimento_total": capex, "opex_anual": social["annual_opex"],
+                    "economia_anual": social["annual_benefit"],
+                    "economia_liquida_anual": social["annual_benefit"] - social["annual_opex"],
+                    "vpl": social["npv"], "tir": social["irr"],
+                    "payback_simples_anos": social["payback_years"] if social["payback_years"] is not None else float("inf"),
+                    "payback_descontado_anos": social["discounted_payback_years"],
+                    "beneficio_custo": social["benefit_cost"],
+                    "vidas_salvas_ano": social["annual_deaths_avoided"], "cenarios": {},
+                    "dimensionamento": {"postes_por_trecho": per_segment["posts"],
+                                       "total_postes": posts, "extensao_total_km": length_km * len(top)},
+                    "solar_v2": {"scenario_id": scenario_id, "scenario": scenario,
+                                 "base_led_w": base.led_w, "pole_layout": pole_layout,
+                                 "luminaires_per_pole": luminaires_per_pole,
+                                 "cost_factor": cost_factor, "vev_factor": vev_factor,
+                                 "assumptions": assumptions, "label": scenario_label(scenario_id),
+                                 "counterfactual": [dict(name=name, **social_cashflow(effect=rate, **flow_inputs))
+                                                    for name, rate in REDUCTIONS],
+                                 "energy": energy, "cost": per_segment, "social": social,
+                                 "physical": physical_screen(scenario),
+                                 "vev_record": vev_ipca_record(), "status_cotacao": PRICE_STATUS,
+                                 "photometry_status": PHOTOMETRY_STATUS}})
+    return updated_top, summary
+
+
 def render_trechos_financas(analyzer: AccidentAnalyzer) -> None:
     started = time.perf_counter()
     st.subheader("Trechos prioritários e cenário financeiro")
@@ -1657,7 +1795,17 @@ def render_prototipo_3d() -> None:
     started = time.perf_counter()
     st.subheader("Protótipo 3D do poste solar")
     try:
-        components.html((Path(__file__).parent / "solar_post_3d.html").read_text(encoding="utf-8"), height=640)
+        html = (Path(__file__).parent / "solar_post_3d.html").read_text(encoding="utf-8")
+        params = st.session_state.get("active_v2_params", st.session_state.get("trechos_params", {}))
+        scenario_id = params.get("scenario", "v2_80")
+        led = SCENARIOS_V2[scenario_id].led_w if scenario_id in SCENARIOS_V2 else 40
+        if scenario_id not in SCENARIOS_V2:
+            st.caption("O protótipo 3D usa a referência V2 de 40 W quando um orçamento histórico A–E está ativo; não representa esse orçamento.")
+        bootstrap = json.dumps({"led": led, "height": params.get("height", 8),
+                                "hsp": params.get("hsp", 4.5), "spacing": params.get("spacing", 35),
+                                "luminarias": params.get("luminaires_per_pole", 1)})
+        html = html.replace("</head>", f'<script id="v2-bootstrap" type="application/json">{bootstrap}</script></head>', 1)
+        components.html(html, height=640)
     except OSError:
         st.error("Arquivo solar_post_3d.html não encontrado.")
     _time_module("Protótipo 3D", started)
@@ -1673,7 +1821,22 @@ def render_relatorio_pdf(analyzer: AccidentAnalyzer) -> None:
                 # Matplotlib usa estado global; PDFs simultâneos podem perder gráficos.
                 with PDF_GENERATION_LOCK:
                     pdf_peak.set_stage("Finanças e segmentação")
-                    top, summary = _financial_results(analyzer)
+                    selected_v2 = st.session_state.get("active_v2_params", {})
+                    scenario_id = selected_v2.get("scenario", PRIMARY_V2)
+                    top, summary = analyzer.analyze_top_n(
+                        analyzer.filtered_data, comprimento_km=selected_v2.get("length", 2),
+                        spacing_m=selected_v2.get("spacing", SCENARIOS_V2[PRIMARY_V2].spacing_m),
+                        criterio_ranking=selected_v2.get("mode", "iluminacao_solar"),
+                        cenario_id=scenario_id if scenario_id in CENARIOS_ORCAMENTO else "cenario_d")
+                    if scenario_id in SCENARIOS_V2:
+                        top, summary = _v2_financial_summary(top, summary, scenario_id=scenario_id,
+                            spacing_m=selected_v2.get("spacing", 35), length_km=selected_v2.get("length", 2),
+                            hsp=selected_v2.get("hsp", 4.5), height_m=selected_v2.get("height", 8),
+                            effect=selected_v2.get("effect", 0.35), discount=selected_v2.get("discount", 0.08),
+                            vev_factor=selected_v2.get("vev_factor", 1), cost_factor=selected_v2.get("cost_factor", 1),
+                            pole_layout=selected_v2.get("pole_layout", "unilateral"),
+                            luminaires_per_pole=selected_v2.get("luminaires_per_pole", 1),
+                            assumptions=selected_v2.get("economics", SocialAssumptions()))
                     pdf_peak.set_stage("Renderização do PDF")
                     result = ReportGenerator().generate_accident_analysis_report(
                         filtered_data=analyzer.filtered_data, top_segments=top,

@@ -13,9 +13,10 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import cm
 from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from territorial_case import BR447_SOURCE, MALHA_SOURCE, METRO_SOURCE, indicators, municipal_mesh, territorial_diagnostics
+from territorial_case import BR447_SOURCE, MALHA_SOURCE, METRO_SOURCE, indicators, municipal_mesh, territorial_diagnostics, municipal_audit_text
 from ptbr_text import quantity
-from territorial_science import scientific_summary, mortality_explanation
+from territorial_science import scientific_summary, mortality_explanation, economic_caption, phase_severity
+from territorial_report_dynamic import report_date, report_table, economic_figure, economic_report_table
 
 
 def _number(value: float | int | None, decimals: int = 0) -> str:
@@ -72,6 +73,7 @@ def generate_territorial_report(
     causes: pd.DataFrame, ranking: pd.DataFrame, selected_segments: pd.DataFrame,
     finance: dict, audit: pd.DataFrame, evidence: dict | None = None,
     historical_summary: dict | None = None, flags: pd.DataFrame | None = None,
+    road_summary: dict | None = None,
 ) -> bytes:
     """Gera PDF local sem reutilizar números do relatório nacional como municipais."""
     evidence = evidence or {}
@@ -102,8 +104,13 @@ def generate_territorial_report(
         if not keep:
             story.extend(items[1:])
 
+    section("Resumo executivo", [
+        f"Geração: {report_date()}. Diagnóstico de {local['acidentes']} ocorrências únicas da PRF em {scope}. "
+        "O produto extensionista desenvolvido é o dashboard com análises e relatórios. A apresentação comunitária depende de evidências."
+    ])
     section("1. Comunidade beneficiária", [
-        "Vila Velha, Espírito Santo. A aplicação extensionista consiste em disponibilizar e apresentar o dashboard à comunidade; não houve implantação física de postes pelo projeto."
+        "Vila Velha, Espírito Santo. A aplicação extensionista consiste em disponibilizar e apresentar o dashboard à comunidade; não houve implantação física de postes pelo projeto.",
+        "Público-alvo previsto: moradores, usuários dos corredores federais e organizações comunitárias interessadas em segurança viária."
     ])
     section("2. Justificativa territorial", [
         "Deslocamentos metropolitanos e rodovias federais conectam Vila Velha a outros municípios. Ocorrências do entorno são apresentadas separadamente e não são atribuídas a moradores nem ao território municipal."
@@ -111,12 +118,19 @@ def generate_territorial_report(
     section("3. Problema de pesquisa", [
         "Como se distribuem os acidentes noturnos e sua gravidade no recorte selecionado, e quais segmentos registrados justificam investigação exploratória de iluminação? A hipótese de visibilidade não equivale a prova causal."
     ])
+    section("3a. Objetivos e desenvolvimento", [
+        "Objetivo geral: oferecer à comunidade uma leitura auditável da gravidade dos sinistros viários e do potencial de mitigação pela iluminação.",
+        "Objetivos específicos: reconciliar ocorrências e vítimas, analisar as fases do dia, conferir a posição dos segmentos e simular custos e benefícios sob cenários explícitos.",
+        "Foram desenvolvidos o dashboard Streamlit, os filtros territoriais, o protótipo de poste solar e os relatórios reproduzíveis."
+    ])
     diag = territorial_diagnostics(audit)
     section("4. Metodologia", [
         f"Microdados PRF do período {period}, em nível de ocorrência única; pessoas e causas são tabelas relacionais separadas. Município e UF são normalizados. Coordenadas são confrontadas com a Malha Municipal Digital 2025 do IBGE, originalmente SIRGAS 2000 (EPSG:4674), transformada para WGS 84 (EPSG:4326).",
         f"Auditoria no ES: {diag['rotulo_vila']} registros rotulados Vila Velha; {diag['vila_confirmada']} pontos dentro da malha municipal ({diag['ponto_vila_rotulo_outro']} com rótulo de outro município); {diag['rotulo_vila_ponto_fora']} rótulos Vila Velha com ponto fora; {diag['vila_sem_coordenada']} registros municipais sem coordenada; {diag['divergencias']} divergências município/coordenada. Pontos fora do limite não são atribuídos ao município pelo rótulo. A malha de 2025 é referência retrospectiva para 2021-2025.",
         "Confronto com versões SNV/DNIT de mês de referência anterior à ocorrência: " + ("; ".join(f"{key}: {value}" for key, value in historical_summary.items()) if historical_summary else "não executado neste relatório") + ". O mês da versão não comprova publicação anterior ao sinistro nem abertura operacional.",
     ])
+    section("4a. Interpretação dos alertas", [municipal_audit_text(national_data, audit)]
+            + ([road_summary["Resumo"]] if road_summary and "Resumo" in road_summary else []))
     section("5. Resultados observados no recorte", [
         f"O recorte {scope} contém {quantity(local['acidentes'], 'ocorrência única')}, {quantity(local['noturnos'], 'acidente')} em plena noite, {quantity(local['diurnos'], 'acidente')} em pleno dia, {quantity(local['obitos'], 'óbito')}, {quantity(local['feridos_graves'], 'ferido grave')} e {quantity(local['feridos_leves'], 'ferido leve')}.",
         f"Acidentes fatais: {_number(local['acidentes_fatais'])} ({_number(local['percentual_fatais'],2)}%). Óbitos por 100 acidentes: {_number(local['obitos_por_100'],2)}. Taxa noturna: {_number(local['taxa_noturna'],2)}; taxa diurna: {_number(local['taxa_diurna'],2)}.",
@@ -130,6 +144,10 @@ def generate_territorial_report(
     section("6. Comparação contextual com o Brasil", national_lines)
     if flags is not None:
         section("6a. Interpretação científica", [scientific_summary(data, flags, scope)])
+        severity = phase_severity(flags)
+        if not severity.empty:
+            story.append(report_table(severity[["Fase", "Acidentes", "Acidentes fatais", "Óbitos", "Feridos graves"]],
+                                      styles["CaseSmall"], [3.1, 2.3, 3, 2.2, 2.6]))
         mortality_note = mortality_explanation(flags, local["acidentes"])
         if mortality_note:
             story.append(Paragraph(escape(mortality_note), styles["CaseBody"]))
@@ -174,37 +192,57 @@ def generate_territorial_report(
             "A existência de registros permite descrição histórica, mas não valida risco em trechos novos ou modificados.",
             styles["CaseBody"],
         ))
-    section("9. Proposta conceitual de iluminação solar", [
-        "Protótipo: poste de 8 m, luminária LED de 40 W, painel de 240 Wp, bateria LiFePO4, telemetria e sensor de movimento. Autonomia e manutenção são simuladas. O espaçamento preliminar de 50 m não substitui projeto fotométrico."
-    ])
+    if finance and finance.get("energy_v2"):
+        energy = finance["energy_v2"]
+        proposal = (f"{finance['cenario']}: poste de {finance['scenario_v2'].height_m:.0f} m, LED {_number(energy['led_w'])} W, "
+                    f"FV {_number(energy['pv_wp'])} Wp, bateria LiFePO4 {_number(energy['battery_wh'])} Wh e telemetria 2 W. "
+                    f"Consumo {_number(energy['daily_wh'])} Wh/dia; autonomia EOL {_number(energy['autonomy_eol_days'],2)} dias; "
+                    f"recuperação {_number(energy['actual_recovery_days'],2)} dias após três dias sem geração. "
+                    f"Espaçamento {_number(finance['espacamento_m'])} m; disposição {finance['pole_layout']}; "
+                    f"HSP {_number(energy['hsp'],1)} h hipotética; {finance['photometry_status']}. "
+                    "Área, peso, vento, fixação, fundação, manutenção em altura e compatibilidade elétrica exigem fichas e projeto.")
+    else:
+        proposal = "Cenário histórico 40 W/240 Wp/2.500 Wh: hipótese anterior, sem certificação fotométrica ou estrutural."
+    section("9. Proposta conceitual de iluminação solar", [proposal])
     economic = ["Nenhum orçamento territorial foi produzido porque não há segmentos selecionados."]
     if finance:
         economic = [
-            f"{finance['cenario']}: {quantity(finance['segmentos'], 'segmento')} {'hipotético' if finance.get('hipotetico') and finance['segmentos'] == 1 else 'hipotéticos' if finance.get('hipotetico') else 'selecionado' if finance['segmentos'] == 1 else 'selecionados'}, {_number(finance['extensao_km'],1)} km, {quantity(finance['postes'], 'poste')} {'estimado' if finance['postes'] == 1 else 'estimados'}, custo unitário R$ {_number(finance['custo_unitario'],2)}, CAPEX R$ {_number(finance['capex'],2)}.",
-            f"Manutenção anual hipotética: R$ {_number(finance['manutencao_anual'],2)}; reserva de duas reposições de bateria no horizonte de 15 anos: R$ {_number(finance['reserva_reposicoes_baterias_15_anos'],2)}. Taxa social de desconto de 8% ao ano é hipótese.",
+            f"{finance['cenario']}: {quantity(finance['segmentos'], 'segmento')} {'hipotético' if finance.get('hipotetico') and finance['segmentos'] == 1 else 'hipotéticos' if finance.get('hipotetico') else 'selecionado' if finance['segmentos'] == 1 else 'selecionados'}, {_number(finance['extensao_km'],1)} km, {quantity(finance['postes'], 'poste')} {'estimado' if finance['postes'] == 1 else 'estimados'}, custo unitário R$ {_number(finance['custo_unitario'],2)}, CAPEX R$ {_number(finance['capex'],2)}." + (f" Fator de custo {_number(finance['cost_factor'],2)}." if finance.get("energy_v2") else ""),
+            f"Manutenção anual hipotética: R$ {_number(finance['manutencao_anual'],2)}; reserva de duas reposições de bateria no horizonte de 15 anos: R$ {_number(finance['reserva_reposicoes_baterias_15_anos'],2)}. Taxa social de desconto de 8% ao ano é hipótese. " + (finance.get("price_status", "Orçamento histórico, cotação atual não verificada") + "."),
         ]
         if not selected_segments.empty:
             economic.append("Segmentos incluídos no custo: " + "; ".join(_segment_name(item) for item in selected_segments["trecho_id"]) + ".")
-        if finance["vpl_exploratorio_disponivel"]:
+        if finance.get("counterfactual"):
+            economic = [economic[0], economic_caption(finance)] + economic[2:]
+        elif finance["vpl_exploratorio_disponivel"]:
             economic.append("VPL social exploratório por redução hipotética de acidentes noturnos: " + "; ".join(f"{reduction:.0%}: R$ {_number(value,2)}" for reduction, value in finance["sensibilidade"].items()) + ". Benefícios representam custos sociais potencialmente evitados, não receita financeira; redução de óbitos pressupõe proporcionalidade adicional.")
         else:
             economic.append("A amostra/seleção não sustenta VPL local. Os custos acima são exemplos hipotéticos, não estimativa de economia para Vila Velha.")
     section("10. Viabilidade econômica condicional", economic)
+    if finance.get("counterfactual"):
+        story.append(economic_report_table(finance, styles["CaseSmall"]))
+        story.append(economic_figure(finance))
+    from solar_v2 import vev_ipca_record
+    vev_rec = vev_ipca_record()
     section("11. Limitações", [
         "A PRF não disponibiliza inventário completo de iluminação; fase do dia não mede lux; visibilidade não foi medida diretamente; não há residência das vítimas. Os resultados são observacionais e diferenças entre períodos não demonstram causalidade. A malha municipal de 2025 é usada retrospectivamente. BR-447 possui trechos em implantação; ausência de acidentes em trecho novo não prova segurança.",
-        "A ABNT NBR 5101:2024 requer estudo fotométrico e validação de campo. Valores de vida estatística e custos de ferimentos do modelo permanecem provisórios quanto a fonte, ano-base e atualização monetária."
+        "A ABNT NBR 5101:2024 requer classificação M/C conforme a via, geometria, refletância, arquivo IES/LDT, luminância ou iluminância conforme o caso, uniformidade e ofuscamento. Não foi executado DIALux. "
+        f"O VEV de referência é R$ 5,68 milhões em janeiro de 2022 (SNTT/LabTrans); pelo IPCA/IBGE (índices {_number(vev_rec['indice_original'],2)} e {_number(vev_rec['indice_destino'],2)}), corresponde a R$ {_number(vev_rec['valor_atualizado'],2)} em {vev_rec['data_base_destino']}. "
+        "Esse valor não é benefício territorial comprovado; custos de ferimentos não foram validados para este recorte."
     ], keep=True)
     evidence_lines = []
     for key, label in (("video_demonstrativo", "Vídeo"), ("publicacao_linkedin", "LinkedIn"),
                        ("data_divulgacao", "Data"), ("participantes_registrados", "Participantes registrados"),
                        ("sintese_interacoes", "Interações"), ("resultados_apresentacao", "Resultados da apresentação"),
-                       ("feedback_voluntario", "Feedback voluntário")):
+                       ("feedback_voluntario", "Feedback voluntário"), ("fotos", "Fotos"), ("github", "GitHub")):
         value = evidence.get(key)
         if value is not None and value != "":
             evidence_lines.append(f"{label}: {value}")
-    section("12. Aplicação extensionista", evidence_lines or [
-        "O dashboard está disponível para divulgação comunitária. Não foram fornecidas evidências de apresentação pública ou participação; portanto não se afirma que tais atividades ocorreram."
-    ])
+    section("12. Aplicação extensionista", [
+        "Realizado: desenvolvimento do sistema, diagnóstico territorial e geração de relatórios.",
+        "Planejado: apresentação, participação comunitária, devolutiva e registro da atividade; confirmar datas e resultados somente com evidência.",
+        "Resultado esperado: ampliar o acesso comunitário aos dados de segurança viária e subsidiar a escolha de trechos para avaliação técnica."
+    ] + (evidence_lines or ["Não foram fornecidas evidências de apresentação ou participação. Campos para preenchimento posterior: data, participantes, fotos, vídeo, publicação, link do GitHub e síntese da devolutiva."]))
     section("13. Conclusões e recomendações", [
         f"No recorte {scope}, os dados permitem descrever {quantity(local['acidentes'], 'ocorrência')} e identificar {quantity(len(ranking), 'segmento')} com BR/KM. A comparação noturno/diurno é descritiva, sem evidência causal sobre iluminação.",
         "Recomenda-se verificar em campo a localização, o inventário de iluminação, o volume de tráfego e as condições fotométricas antes de qualquer proposta física. ODS 11: acesso comunitário à informação e subsídios exploratórios para mobilidade mais segura, sem alegar melhora medida de indicador oficial."
@@ -215,7 +253,9 @@ def generate_territorial_report(
         "Governo do Espírito Santo. COMDEVIT: sete municípios da Região Metropolitana da Grande Vitória. " + METRO_SOURCE,
         "DNIT. Obras da BR-447/ES e acesso ao Porto de Capuaba (2026). " + BR447_SOURCE,
         "DNIT. Acervo histórico SNV 2020–2025; versões e hashes em docs/METODOLOGIA_E_FONTES.md. https://servicos.dnit.gov.br/dnitcloud/index.php/s/oTpPRmYs5AAdiNr",
-        "ABNT. NBR 5101:2024, iluminação pública e rodoviária. Referência normativa; conformidade não demonstrada."
+        "SNTT/LabTrans. VEV a preços de janeiro de 2022. https://www.gov.br/transportes/pt-br/assuntos/transporte-terrestre/copy_of__SNTT__Produto_1.D.1_21112022.pdf",
+        f"IBGE/SIDRA. IPCA, tabela 1737, variável 2266, janeiro de 2022 e {vev_rec['data_base_destino']}. {vev_rec['fonte_indice']}",
+        "ABNT. NBR 5101:2024: Iluminação viária — Procedimentos. 4. ed., versão corrigida 2. Rio de Janeiro: ABNT, 2024. Referência normativa. Conformidade não demonstrada."
     ])
 
     def footer(canvas, document):
