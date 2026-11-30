@@ -1,5 +1,7 @@
 # Pré-dimensionamento solar V2
 
+Este documento registra a referência histórica V2. A [valoração V3.2.1](VISIBILIDADE_V32.md#valoração) inclui simulações territoriais condicionais. O [orçamento modular V3.1](ORCAMENTO_MODULAR_V31.md) tem memória de cálculo própria.
+
 ## Fechamento de Vila Velha — 22/11/2026
 
 O cenário principal **V2 — C (Comercial)** usa 80 W, poste de 8 m, espaçamento hipotético de 35 m, FV de 500 Wp e bateria nominal de 4.500 Wh. “Comercial” identifica o cenário de referência. As especificações ainda dependem de projeto e cotação.
@@ -22,7 +24,7 @@ Na raiz do projeto, com as dependências instaladas e os cinco Parquets PRF em `
 
 ### Fontes complementares
 
-- ABNT. *NBR 5101:2024: Iluminação viária — Procedimentos*. 4. ed., versão corrigida 2. Rio de Janeiro: ABNT, 2024. Referência pública consultada em 21 nov. 2026. [Inmetro](https://www.gov.br/inmetro/pt-br/acesso-a-informacao/perguntas-frequentes/avaliacao-da-conformidade/luminarias-para-iluminacao-publica-viaria/fornecedores-distribuidores-e-comerciantes-a-norma-tecnica-abnt-nbr-5101-2024-foi-publicada-e-recomenda-que-as-temperaturas-de-cor-correlata-tcc-das-luminarias-publicas-viarias-em-areas-ambientalmente).
+- ABNT. *NBR 5101:2024: Iluminação viária — Procedimentos*. 4. ed., versão corrigida 2. Rio de Janeiro: ABNT, 2024. [Perguntas frequentes do Inmetro sobre luminárias viárias](https://www.gov.br/inmetro/pt-br/acesso-a-informacao/perguntas-frequentes/avaliacao-da-conformidade/luminarias-para-iluminacao-publica-viaria/luminarias-para-iluminacao-publica-viaria).
 - FHWA. *Lighting*. FHWA-SA-21-050. Washington, DC: Federal Highway Administration, 2021. Acesso em 21 nov. 2026. [FHWA](https://highways.dot.gov/safety/proven-safety-countermeasures/lighting).
 - FHWA. *FHWA Lighting Handbook: Vision and Fundamental Concepts*. Washington, DC: Federal Highway Administration, 2012. Acesso em 21 nov. 2026. [FHWA](https://highways.dot.gov/safety/other/visibility/fhwa-lighting-handbook-august-2012/3-vision-and-fundamental-concepts).
 
@@ -65,7 +67,7 @@ Largura, faixas, acostamentos, disposição, luminárias por poste, eficácia, f
 
 ## Custos e avaliação social
 
-Cada componente parametrizado em `solar_v2.py` possui preço, unidade, fonte, URL, data, especificação, cenário e status de cotação. As categorias são poste, fundação, braços, luminária, FV, LiFePO4, MPPT/BMS, telemetria, proteção, transporte, instalação, sinalização e engenharia. A contingência inicial é 15%; custo por km é CAPEX do segmento dividido por sua extensão. Manutenção hipotética: R$ 500/poste/ano; reposição da bateria nos anos 5 e 10; horizonte 15 anos; desconto padrão 8% ao ano. Há controles de sensibilidade de VEV, efeito, custo e taxa. VPL, TIR, benefício-custo e payback são **condicionais**, calculados apenas com óbitos noturnos históricos anualizados e redução hipotética; não incluem ferimentos para evitar dupla contagem. Nenhum benefício local foi demonstrado causalmente. Relatório territorial sem base causal local não apresenta VPL territorial.
+Cada componente parametrizado em `solar_v2.py` possui preço, unidade, fonte, URL, data, especificação, cenário e status de cotação. As categorias são poste, fundação, braços, luminária, FV, LiFePO4, MPPT/BMS, telemetria, proteção, transporte, instalação, sinalização e engenharia. A contingência inicial é 15%; custo por km é CAPEX do segmento dividido por sua extensão. Manutenção hipotética: R$ 500/poste/ano; reposição da bateria nos anos 5 e 10; horizonte 15 anos; desconto padrão 8% ao ano. Há controles de sensibilidade de VEV, efeito, custo e taxa. No modelo V2, VPL, TIR, benefício-custo e payback são condicionais e usam apenas óbitos noturnos históricos anualizados sob redução hipotética. Nenhum benefício local foi demonstrado causalmente.
 
 O **Valor Estatístico da Vida (VEV/VSL)** não é o VPL e não atribui preço a uma vida individual; é instrumento para avaliar redução de risco populacional. O [estudo oficial SNTT/LabTrans (2022)](https://www.gov.br/transportes/pt-br/assuntos/transporte-terrestre/copy_of__SNTT__Produto_1.D.1_21112022.pdf) informa R$ 5.680.000 a preços de janeiro de 2022. O [IPCA/IBGE, tabela 1737, variável 2266](https://apisidra.ibge.gov.br/values/t/1737/n1/all/v/2266/p/202201,202610?formato=json) informa índice 6.153,09 em 01/2022 e 7.706,59 em 10/2026, último mês verificado em 12/11/2026. Atualização: `5.680.000 × 7.706,59 / 6.153,09 = R$ 7.114.056,71`. Os parâmetros e URLs ficam no registro retornado por `vev_ipca_record()`.
 

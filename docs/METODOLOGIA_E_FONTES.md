@@ -1,8 +1,8 @@
-# Metodologia e fontes — versão pré-publicação
+# Metodologia e fontes — V3.2.1
 
 ## Microdados PRF
 
-- Origem: [Dados Abertos de Acidentes da PRF](https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf), arquivos `acidentesYYYY_todas_causas_tipos`. O período principal territorial é 2021–2025. O aplicativo aceita CSV e Parquet; os cinco Parquets em `parquet_samples/` são as cópias locais usadas na validação.
+- Origem: [Dados Abertos de Acidentes da PRF](https://www.gov.br/prf/pt-br/acesso-a-informacao/dados-abertos/dados-abertos-da-prf), arquivos `acidentesYYYY_todas_causas_tipos`. O aplicativo aceita CSV e Parquet. A validação de referência seleciona os cinco arquivos de 2021–2025 entre os sete Parquets versionados.
 - Inclusão: ocorrências com ID único após ingestão; período, UF e recorte espacial aplicados explicitamente. O ano corrente pode ser parcial. Sem KM válido, a ocorrência permanece nas estatísticas e sai apenas da segmentação por KM.
 - Granularidades: `id` identifica ocorrência; `(id, pesid)` identifica pessoa; `(id, id_veiculo)` identifica veículo; causas são associações relacionais, potencialmente múltiplas por ocorrência. A ingestão retém uma ocorrência por `id`, deduplica pessoas e veículos por chave e causas por combinação de campos; óbitos e feridos vêm das pessoas, evitando multiplicação por causas.
 - Transformações: parser de decimal brasileiro preserva KM e coordenadas ausentes como nulos; fases oficiais (`Pleno dia`, `Plena Noite`, `Amanhecer`, `Anoitecer`) permanecem separadas. O score usa segmentos disjuntos de 2 km por BR e UF.
@@ -20,15 +20,15 @@
 
 - Óbitos por 100 acidentes = 100 × pessoas mortas / ocorrências únicas. Acidentes fatais (%) = 100 × ocorrências com ≥1 óbito / ocorrências únicas. Os intervalos de Wilson de 95% tratam a proporção de acidentes fatais, assumindo independência entre ocorrências, sem ajuste por exposição ou confundimento.
 - As causas por fase são frequências de **ocorrências associadas**; categorias podem se sobrepor e não devem ser somadas como acidentes distintos. Em Vila Velha, 2021–2025: 126 acidentes, 16 óbitos; 52 em plena noite, 58 em pleno dia; 17,31 e 6,90 óbitos por 100 acidentes, respectivamente. Reação tardia: 9/52 e 9/58; ausência de reação: 6/52 e 7/58. Esses dados não demonstram forte associação noturna dessas causas.
-- Score territorial = (5 × óbitos noturnos + 3 × feridos graves noturnos + feridos leves noturnos + 2 × acidentes noturnos) × (1 + fração noturna). Não é taxa por veículo-quilômetro, validação de obra nem indicação de local de poste. Custos usam segmentos escolhidos sem sobreposição, extensão geométrica, espaçamento hipotético e cenários de preço. O território não recebe VPL porque não há estimativa causal local de redução de acidentes.
-- [FHWA Nighttime Visibility](https://highways.dot.gov/safety/other/visibility/nighttime-visibility-overview) fundamenta mecanismos físicos possíveis; não fornece efeito local. PRF não mede lux, inventário de postes, tráfego exposto nem o contrafactual. O protótipo energético é paramétrico e não comprova autonomia ou conformidade luminotécnica em campo.
+- Score territorial = (5 × óbitos noturnos + 3 × feridos graves noturnos + feridos leves noturnos + 2 × acidentes noturnos) × (1 + fração noturna). O score ordena candidatos para investigação. Custos usam a extensão geométrica, o espaçamento hipotético e o cenário de preço. A V3.2.1 calcula [VPL social condicional](VISIBILIDADE_V32.md#valoração) para os desfechos e segmentos selecionados. Um VPL baseado em efeito causal local depende de validação em campo.
+- O programa Nighttime Visibility da FHWA fundamenta mecanismos físicos possíveis. PRF não mede lux, inventário de postes, tráfego exposto nem o contrafactual. O protótipo energético é paramétrico e a validação de autonomia e conformidade luminotécnica depende de ensaios em campo. [FHWA Nighttime Visibility for Safety](https://www.fhwa.dot.gov/innovation/everydaycounts/edc_7/nighttime_visibility.cfm)
 
 ## Reprodução
 
-1. Instalar `requirements.txt` e manter os Parquets PRF correspondentes em `parquet_samples/`.
-2. Para refazer os recortes SNV, obter os ZIPs pela URL individual do manifesto e verificar SHA-256; colocá-los em `temp/snv_historico/`; executar `python scripts/build_historical_snv_es.py`.
-3. Executar `python -m pytest tests/ -q`.
-4. Executar `python scripts/export_territorial_historical_audit.py` para CSVs por ocorrência em `output/auditoria/`.
-5. Iniciar `python -m streamlit run app.py`, carregar 2021–2025 e escolher **Estudos Territoriais**. Gerar separadamente os PDFs de Vila Velha, Espírito Santo e Vitória. Métricas operacionais em `?diagnostics=1` exigem a variável de ambiente `ILUMINAR_DIAGNOSTICS_TOKEN` no servidor e a chave informada na sessão; a implantação pública não deve configurar essa chave para usuários gerais.
+1. Usar a [instalação do README](../README.md#instalação-e-reprodução) e selecionar 2021–2025 em `parquet_samples/`. Esse caminho reproduz os indicadores da versão sem converter os dados novamente.
+2. Para incorporar outra extração, baixar o CSV da PRF agrupado por pessoa com todas as causas e tipos, enviá-lo ao [Conversor Parquet](https://parquet-conversor.streamlit.app/) e confirmar separador e codificação na prévia. Preservar os nomes das colunas e conferir ocorrência, pessoa, veículo e causas antes de baixar o Parquet. O [repositório do conversor](https://github.com/arlendfs/parquet-conversor) oferece alternativa local. Usar upload no dashboard ou colocar o Parquet em `data/` para seleção local.
+3. O carregador usa o cache normalizado somente quando os arquivos de todas as granularidades estão presentes e o SHA-256 corresponde à fonte. O [manifesto do cache](../normalized_cache/source_sha256.json) cobre os Parquets versionados. Um arquivo sem correspondência é processado a partir da fonte, com custo maior de memória.
+4. Para refazer os recortes SNV, obter os ZIPs pela URL individual do manifesto, verificar SHA-256, colocá-los em `temp/snv_historico/` e executar `python scripts/build_historical_snv_es.py`. O comando `python scripts/export_territorial_historical_audit.py` gera CSVs por ocorrência em `output/auditoria/`.
+5. Executar `python -m pytest -q` e `python scripts/validate_v2_reports.py --v321`. A segunda execução reproduz os arquivos de validação em `output/pdf/v321/`. Métricas do servidor em `?diagnostics=1` exigem a variável de ambiente `ILUMINAR_DIAGNOSTICS_TOKEN` e a chave informada na sessão. Mantenha a chave restrita à administração.
 
 Resultados de triagem e simulações devem ser comunicados como exploratórios. Não houve instalação física de postes nem comprovação de que falta de iluminação causou os sinistros.

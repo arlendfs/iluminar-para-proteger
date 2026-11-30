@@ -1,10 +1,10 @@
-# Visibilidade e simulação socioeconômica V3.2
+# Visibilidade e simulação socioeconômica — V3.2.1
 
 ## Classificação e reprodução
 
 A Matriz de Potencial de Mitigação por Visibilidade (MPMV) é uma triagem exploratória. A precedência A → B → D → C → E produz uma classe principal por ID e preserva as associações concorrentes. A exige o fator literal PRF “Iluminação deficiente”. B corresponde a mecanismos de reconhecimento antecipado, como atropelamento, obstáculo e reação tardia. C corresponde a manobras ou colisões com mecanismo visual plausível. D requer mecanismo visual e fator concorrente. E identifica mecanismo limitado ou indeterminado. Os fatores literais e a justificativa da classe estão na exportação detalhada. A fase oficial, a condição histórica relatada e a confirmação em campo são eixos independentes.
 
-Use `python -m pytest -q` para a suíte e `python scripts/validate_v2_reports.py --v32` para gerar os três PDFs pelo fluxo do Streamlit e reproduzir as tabelas em `output/pdf/v32`. A janela longitudinal do piloto usa o km PRF e limite superior exclusivo. A área efetivamente iluminada e o sentido de pista ainda precisam de validação de campo.
+Use `python -m pytest -q` para a suíte e `python scripts/validate_v2_reports.py --v321` para gerar os três PDFs pelo fluxo do Streamlit e reproduzir as tabelas em `output/pdf/v321/`. A janela longitudinal do piloto usa o km PRF e limite superior exclusivo. A área efetivamente iluminada e o sentido de pista ainda precisam de validação de campo.
 
 | Recorte PRF 2021–2025 | Ocorrências | Óbitos | Classes A / B / C / D / E |
 | --- | ---: | ---: | --- |
@@ -32,7 +32,9 @@ Nos mesmos cinco segmentos, a 35%, com o orçamento modular V3.1 e CAPEX de R$ 6
 
 Os IDs PRF 522842 (km 312,0) e 686927 (km 311,9) registram “Iluminação deficiente” e um óbito cada. A matéria associada ao primeiro diverge em km, horário, município e perfil da vítima. A demanda por iluminação, radar e passarela é documentação comunitária. A Indicação federal 2481/2025 se refere ao km 313, em Viana, e não documenta execução. As notícias, registros policiais e documentos oficiais são mantidos separadamente com vigência e grau de correspondência em `assets/visibility_v32.json`. As outras cinco intervenções aguardam inventário e custos. A comprovação da apresentação comunitária permanece dependente de evidências das atividades realizadas.
 
-## Validação local em 30/11/2026
+## Histórico da validação V3.2 em 30/11/2026
+
+Para os resultados atuais, consulte a [validação V3.2.1](VALIDACAO_PRE_PUBLICACAO.md#validação-local-v321).
 
 A suíte passou com 192 testes. O fluxo Streamlit via AppTest gerou os três PDFs e transferiu a seleção de 500 m do dashboard aos relatórios territoriais. A interação do protótipo 3D foi testada em Chromium com canvas, mudança de potência e atualização dos indicadores. As 41 páginas foram renderizadas e inspecionadas. O Poppler emitiu avisos sobre fontes substitutas, sem cortes visíveis.
 

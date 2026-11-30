@@ -1,5 +1,10 @@
 # Configurações personalizadas
 config_custom.py
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
 
 # Arquivos de dados
 data/*.csv
@@ -12,9 +17,13 @@ reports/*.docx
 /output/*.pdf
 /output/pdf/
 output/auditoria/*.csv
+/normalized_cache/*.csv.*.parquet
+/normalized_cache/*.csv.qual.json
+/normalized_cache/*.source.sha256
 
 # Arquivos temporários
-temp/*
+/temp/
+/tmp/
 *.tmp
 
 # Python
@@ -44,6 +53,7 @@ MANIFEST
 
 # Virtual Environments
 venv/
+.venv/
 env/
 ENV/
 env.bak/
@@ -66,12 +76,22 @@ logs/
 *.log
 
 # Streamlit
-.streamlit/
+.streamlit/*
+.streamlit/secrets.toml
+!.streamlit/config.toml.example
+!.streamlit/secrets.toml.example
 
 # Testes
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/
+/test-results/
 
 # Sistema operacional
 Thumbs.db
@@ -80,4 +100,5 @@ desktop.ini
 # Backups
 *.bak
 *.backup
+*.orig
 *~

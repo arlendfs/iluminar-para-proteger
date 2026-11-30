@@ -1,4 +1,16 @@
-# Validação pré-publicação — 2026-11-08
+# Validação pré-publicação
+
+## Validação local V3.2.1
+
+Em 30/11/2026, a suíte local passou com 193 testes. O AppTest carregou a série PRF 2021–2025, alterou o cenário para o orçamento modular, validou o piloto de 500 m e gerou os três relatórios. O ensaio visual anterior inspecionou as 43 páginas, e o protótipo foi testado em Chromium.
+
+As medições locais do PDF nacional foram 970,2 MiB de pico RSS antes e 974,1 MiB após os ajustes da V3.2.1. A classificação nacional passou de 0,71 s para 0,58 s nos ensaios. As medições não representam o contêiner público. A [reprodução V3.2.1](VISIBILIDADE_V32.md#classificação-e-reprodução) gera os arquivos em `output/pdf/v321/`, fora do Git.
+
+### Auditoria do repositório
+
+A revisão partiu do commit `befe127`. Os 7 Parquets de origem coincidem com o manifesto SHA-256, e cada um conserva as 5 partes normalizadas. As 10 cópias de cache vinculadas aos nomes CSV de 2025 e 2026 não tinham hash correspondente no repositório e foram mantidas localmente, fora do versionamento. O caminho com cache válido evita normalizar todo o arquivo bruto durante a ingestão.
+
+A nova execução local confirmou 193 testes, resposta HTTP 200 em `/_stcore/health`, exportação dos três PDFs via AppTest e interação 3D no Chromium. A navegação territorial reproduziu 126 ocorrências em Vila Velha, 12.082 no recorte validado do ES e 38 em Vitória. A base rotulada como ES contém 12.083 registros, incluindo um ponto fora da malha estadual. O PDF nacional atingiu 926,5 MiB de pico RSS nesta execução. A configuração do Codespaces mantém as proteções CORS e XSRF padrão do Streamlit. O ambiente Codespaces e o consumo de memória do Streamlit público não foram medidos nesta rodada.
 
 ## Fechamento local V2 — 21/11/2026
 
