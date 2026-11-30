@@ -6,7 +6,7 @@
 > _Auditoria Científica, Estatística, Financeira e Técnica de Acidentes
 > Rodoviários da PRF_
 
-[Dashboard público](https://iluminar-para-proteger.streamlit.app/) · [Metodologia e fontes](docs/METODOLOGIA_E_FONTES.md) · [Validação pré-publicação](docs/VALIDACAO_PRE_PUBLICACAO.md) · [Pré-dimensionamento solar V2](docs/PRE_DIMENSIONAMENTO_SOLAR.md)
+[Dashboard público](https://iluminar-para-proteger.streamlit.app/) · [Metodologia e fontes](docs/METODOLOGIA_E_FONTES.md) · [Validação pré-publicação](docs/VALIDACAO_PRE_PUBLICACAO.md) · [Pré-dimensionamento solar V2](docs/PRE_DIMENSIONAMENTO_SOLAR.md) · [Visibilidade e piloto Seringal V3.2](docs/VISIBILIDADE_V32.md)
 
 ---
 
@@ -61,8 +61,9 @@ são carregadas por UF sob demanda. No ES, o confronto BR/KM usa o traçado
 [SNV/DNIT 202507A no Geobases ES](https://gis.geobases.es.gov.br/server/rest/services/gb/DNIT_Rodovias_Federais_ES/MapServer/0),
 com tolerâncias exploratórias de 100 m e 1 km. Proximidade não comprova pista,
 iluminação nem situação histórica da rodovia. Fora do ES, o traçado viário não
-está disponível nesta implantação. Sem estimativa causal local, o módulo exibe
-custos condicionais e não calcula VPL territorial.
+está disponível nesta implantação. A V3.2 calcula VPL territorial sob hipóteses
+explícitas de redução por desfecho. O VPL fundamentado requer estimativa causal
+local.
 O acervo histórico oficial do DNIT permite confrontar cada ocorrência do ES com
 uma versão cujo mês de referência precede o sinistro. Como a data exata de
 publicação não foi confirmada, esse confronto é uma triagem espacial e cadastral,

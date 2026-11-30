@@ -115,7 +115,7 @@ def test_territorial_counterfactual_uses_union_and_schedules_replacements():
         "Reação tardia", "Ausência de reação", "Reação tardia", "Condutor dormindo",
         "Ultrapassagem indevida", "Reação tardia"]})
     segments = pd.DataFrame({"uf": ["ES"], "br": ["101"], "km_inicio": [314.], "km_fim": [316.]})
-    assumptions = SocialAssumptions(discount=.1, horizon=6, first_replacement=2,
+    assumptions = SocialAssumptions(vev=5_680_000, discount=.1, horizon=6, first_replacement=2,
                                     replacement_interval=3, residual=1000)
     result = simulate_selected_segments(data, segments, "v2_80", 35, assumptions=assumptions,
                                         causes=causes, years_observed=5)
@@ -129,3 +129,19 @@ def test_territorial_counterfactual_uses_union_and_schedules_replacements():
     assert exploratory["historical_benefit"] == pytest.approx(2 * .35 * 5_680_000)
     assert exploratory["annual_benefit"] == pytest.approx(exploratory["historical_benefit"] / 5)
     assert exploratory["npv"] == pytest.approx(sum(flow / 1.1**year for year, flow in enumerate(exploratory["flows"])))
+
+
+def test_primary_budget_and_published_vev():
+    from config import CENARIOS_ORCAMENTO, DEFAULT_SPACING_M, ECONOMIC_VALUES
+    from solar_v2 import PRIMARY_V2, SocialAssumptions
+
+    scenario = SCENARIOS_V2[PRIMARY_V2]
+    c = CENARIOS_ORCAMENTO["cenario_c"]
+    legacy_unit = (c["custo_kit"] + c["custo_instalacao_fundacao"] + c["custo_telemetria"]) * (1 + c["contingencia_pct"])
+    v2 = scenario_cost(scenario, 2000)
+    assert (scenario.led_w, scenario.height_m, scenario.spacing_m, scenario.pv_wp, scenario.battery_wh) == (80, 8, 35, 500, 4500)
+    assert post_count(2000, DEFAULT_SPACING_M) == 40
+    assert 5 * v2["posts"] == 290
+    assert 290 * legacy_unit == pytest.approx(8_203_766.50)
+    assert 5 * v2["capex"] == pytest.approx(11_525_760)
+    assert SocialAssumptions().vev == ECONOMIC_VALUES["valor_vida_estatistica"] == 7_114_056.71

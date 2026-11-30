@@ -12,6 +12,13 @@ PROFILE = ((4.0, 1.0), (4.0, 0.8), (4.0, 0.6))
 SOURCE_VEV = "https://www.gov.br/transportes/pt-br/assuntos/transporte-terrestre/copy_of__SNTT__Produto_1.D.1_21112022.pdf"
 SOURCE_IPCA = "https://apisidra.ibge.gov.br/values/t/1737/n1/all/v/2266/p/202201,202610?formato=json"
 SOURCE_SUNDATA = "https://www.cresesb.cepel.br/index.php?section=sundata"
+SOURCE_ZTL8 = "https://www.neosolar.com.br/loja/poste-solar-ztroon-ztl8-8-metros-luminaria-led-80w-14000lml.html"
+SOURCE_ZTL8_DATASHEET = "https://www.neosolar.com.br/amfile/file/download/file/333/product/35389/"
+ZTL8_CHECK_DATE = "22 nov. 2026"
+VEV_BASE = 5_680_000.0
+IPCA_BASE = 6153.09
+IPCA_REFERENCE = 7706.59
+VEV_CURRENT = round(VEV_BASE * IPCA_REFERENCE / IPCA_BASE, 2)
 
 
 @dataclass(frozen=True)
@@ -34,7 +41,7 @@ def scenario_label(key: str) -> str:
 
 @dataclass(frozen=True)
 class SocialAssumptions:
-    vev: float = 5_680_000.0
+    vev: float = VEV_CURRENT
     discount: float = 0.08
     horizon: int = 15
     replacement_interval: int = 5
@@ -151,10 +158,10 @@ def photometry_status(*, road_class: str | None = None, ies_ldt: str | None = No
     return PHOTOMETRY_STATUS
 
 
-def vev_ipca_record(destination_index: float = 7706.59, destination_month: str = "2026-10") -> dict:
+def vev_ipca_record(destination_index: float = IPCA_REFERENCE, destination_month: str = "2026-10") -> dict:
     """IBGE SIDRA table 1737, variable 2266, national monthly index; verified 2026-11-12."""
-    original = 5_680_000.0
-    source_index = 6153.09
+    original = VEV_BASE
+    source_index = IPCA_BASE
     if destination_index <= 0:
         raise ValueError("Índice IPCA deve ser positivo")
     return {
@@ -212,13 +219,16 @@ def social_cashflow(*, capex: float, posts: int, observed_deaths: float, years_o
                     years: int = 15, maintenance_per_post: float = 500,
                     battery_replacement_per_post: float = 0,
                     replacement_interval: int = 5, first_replacement: int | None = None,
-                    residual: float = 0.0) -> dict:
+                    residual: float = 0.0, annual_benefit_override: float | None = None,
+                    baseline_annual_override: float | None = None) -> dict:
     """Conditional social model; only death risk is valued to avoid mixed injury costs."""
     if years_observed <= 0 or not 0 <= effect <= 1 or discount <= -1 or years <= 0 or replacement_interval <= 0:
         raise ValueError("Parâmetros econômicos inválidos")
     vev = vev if vev is not None else vev_ipca_record()["valor_atualizado"]
     annual_deaths_avoided = observed_deaths / years_observed * effect
     annual_benefit = annual_deaths_avoided * vev
+    if annual_benefit_override is not None:
+        annual_benefit = annual_benefit_override
     annual_opex = posts * maintenance_per_post
     replacement_years = list(range(first_replacement or replacement_interval, years, replacement_interval))
     flows = [-capex] + [annual_benefit - annual_opex -
@@ -230,7 +240,9 @@ def social_cashflow(*, capex: float, posts: int, observed_deaths: float, years_o
                                    for year, flow in enumerate(flows[1:], 1))
     npv = discounted_benefits - discounted_costs
     annuity_factor = sum(1 / (1 + discount) ** year for year in range(1, years + 1))
-    baseline_pv = observed_deaths / years_observed * vev * annuity_factor
+    baseline_annual = (observed_deaths / years_observed * vev if baseline_annual_override is None
+                       else baseline_annual_override)
+    baseline_pv = baseline_annual * annuity_factor
     cumulative = -capex
     payback = None
     discounted_cumulative = -capex

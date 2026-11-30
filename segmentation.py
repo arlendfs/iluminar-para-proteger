@@ -36,7 +36,7 @@ def create_road_segments(
     ]
     valid_df = ocorrencias_df.loc[
         mask_com_km, [col for col in segment_columns if col in ocorrencias_df.columns]
-    ].copy()
+    ]
     sem_km_count = int((~mask_com_km).sum())
 
     if valid_df.empty:
@@ -51,13 +51,6 @@ def create_road_segments(
     # Exemplo: se comprimento_km = 2.0, km 3.4 cai no intervalo km_inicio = 2.0, km_fim = 4.0
     valid_df["km_inicio"] = np.floor(valid_df["km"] / comprimento_km) * comprimento_km
     valid_df["km_fim"] = valid_df["km_inicio"] + comprimento_km
-
-    # Identificador legível do trecho: BR-101 (SC) KM 144.0 - 146.0
-    valid_df["trecho_id"] = (
-        "BR-" + valid_df["br"].astype(str) + " (" + valid_df["uf"].astype(str) + ") " +
-        "KM " + valid_df["km_inicio"].map(lambda x: f"{x:.1f}") + " - " +
-        valid_df["km_fim"].map(lambda x: f"{x:.1f}")
-    )
 
     # Coordenadas médias do segmento (apenas com coordenadas válidas)
     valid_df["has_geo"] = valid_df["latitude"].notna() & valid_df["longitude"].notna()
@@ -88,7 +81,7 @@ def create_road_segments(
 
     # Agregação por segmento (vetorizada de alta performance)
     segmentos = (
-        valid_df.groupby(["trecho_id", "br", "uf", "km_inicio", "km_fim"], observed=True)
+        valid_df.groupby(["br", "uf", "km_inicio", "km_fim"], observed=True)
         .agg(
             n_acidentes_total=("id", "count"),
             n_acidentes_noturnos=("is_noturno", "sum"),
@@ -110,6 +103,15 @@ def create_road_segments(
         )
         .reset_index()
     )
+    # Formatar o identificador apenas após a agregação e preservar a ordem
+    # histórica das chaves, inclusive em empates no ranking.
+    labels = (
+        "BR-" + segmentos["br"].astype(str) + " (" + segmentos["uf"].astype(str) + ") " +
+        "KM " + segmentos["km_inicio"].map(lambda x: f"{x:.1f}") + " - " +
+        segmentos["km_fim"].map(lambda x: f"{x:.1f}")
+    )
+    segmentos.insert(0, "trecho_id", labels)
+    segmentos.sort_values(["trecho_id", "br", "uf", "km_inicio", "km_fim"], ignore_index=True, inplace=True)
 
     # Identificador de presença de sinistro atípico / excepcional
     segmentos["tem_evento_excepcional"] = segmentos["n_eventos_excepcionais"] > 0

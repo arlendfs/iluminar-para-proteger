@@ -148,6 +148,8 @@ def compute_sexo_analysis(
 def compute_faixa_etaria_analysis(
     pessoas_df: pd.DataFrame,
     col_fase: str = "fase_dia_oficial",
+    *,
+    include_age_statistics: bool = True,
 ) -> Dict[str, Any]:
     """
     Analisa a distribuição por faixa etária preservando a ordenação demográfica.
@@ -192,6 +194,22 @@ def compute_faixa_etaria_analysis(
     ordem_map = {f: i for i, f in enumerate(FAIXAS_ETARIAS_ORDEM)}
     resumo["ordem"] = pd.to_numeric(resumo["faixa_etaria"].astype(str).map(ordem_map), errors="coerce").fillna(99)
     resumo = resumo.sort_values("ordem").drop(columns=["ordem"])
+
+    total_pessoas = len(df)
+    n_validos = int(df["idade_valida_flag"].sum())
+    n_invalidos = total_pessoas - n_validos
+    maior_110 = int((pd.to_numeric(df["idade"], errors="coerce") > 110).sum())
+    qual_idade = {
+        "total_pessoas": total_pessoas,
+        "idades_validas": n_validos,
+        "perc_idades_validas": round(n_validos / total_pessoas * 100, 1) if total_pessoas > 0 else 0.0,
+        "idades_inconsistentes_ou_ausentes": n_invalidos,
+        "perc_inconsistentes": round(n_invalidos / total_pessoas * 100, 1) if total_pessoas > 0 else 0.0,
+        "idades_superiores_110_anos": maior_110,
+    }
+    if not include_age_statistics:
+        return {"resumo_faixa_etaria": resumo, "idade_por_gravidade": pd.DataFrame(),
+                "metricas_qualidade_idade": qual_idade}
 
     # 2. Estatísticas de idade por gravidade (apenas idades válidas de 0 a 110 anos)
     age_col = "idade_limpa" if "idade_limpa" in df.columns else "idade"
@@ -254,21 +272,6 @@ def compute_faixa_etaria_analysis(
         })
 
     idade_por_gravidade = pd.DataFrame(estat_gravidade)
-
-    # 3. Métricas de Qualidade dos Dados Etários
-    total_pessoas = len(df)
-    n_validos = int(df["idade_valida_flag"].sum())
-    n_invalidos = total_pessoas - n_validos
-    maior_110 = int((pd.to_numeric(df["idade"], errors="coerce") > 110).sum())
-    
-    qual_idade = {
-        "total_pessoas": total_pessoas,
-        "idades_validas": n_validos,
-        "perc_idades_validas": round(n_validos / total_pessoas * 100, 1) if total_pessoas > 0 else 0.0,
-        "idades_inconsistentes_ou_ausentes": n_invalidos,
-        "perc_inconsistentes": round(n_invalidos / total_pessoas * 100, 1) if total_pessoas > 0 else 0.0,
-        "idades_superiores_110_anos": maior_110,
-    }
 
     return {
         "resumo_faixa_etaria": resumo,

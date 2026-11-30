@@ -106,19 +106,27 @@ def economic_table(finance: dict) -> pd.DataFrame:
 
 
 def economic_caption(finance: dict) -> str:
+    from solar_v2 import vev_ipca_record
+
     assumptions = finance["assumptions"]
+    vev = vev_ipca_record()
     row = finance["counterfactual"][0]
     fmt = number_ptbr
     threshold = row["break_even_effect"]
-    threshold_text = f"{fmt(100 * threshold, 2)}%" if threshold is not None else "indisponível (sem base elegível)"
+    threshold_text = f"{fmt(100 * threshold, 2)}%" if threshold is not None else "indisponível (sem base de triagem)"
     equivalent = row["break_even_deaths_equivalent"]
     years = ", ".join(map(str, row["replacement_years"])) or "nenhum"
+    version = "V3.1" if finance.get("cenario_id") == "v31_modular" else "V2"
     return (
-        f"Base elegível: {quantity(finance['eligible_deaths'], 'óbito')} em "
-        f"{quantity(finance['eligible_fatal_crashes'], 'acidente fatal')} no período observado de "
+        f"Base {version}: {quantity(finance['eligible_deaths'], 'fatalidade selecionada', 'fatalidades selecionadas')} pela triagem exploratória de fatores PRF, "
+        "sem nexo causal comprovado com iluminação. "
+        f"Total em {quantity(finance['eligible_fatal_crashes'], 'acidente fatal')} "
+        f"no período observado de "
         f"{finance['years_observed']} anos ({fmt(finance['eligible_deaths'] / finance['years_observed'],2)} óbitos/ano). "
         "Segmentos selecionados, plena noite, união de reação tardia, ausência de reação e ultrapassagem indevida. "
-        f"VEV aplicado R$ {fmt(assumptions.vev,2)} (premissa editável, referência SNTT/LabTrans de jan. 2022). "
+        f"VEV aplicado R$ {fmt(assumptions.vev,2)}, editável. SNTT/LabTrans e IBGE/SIDRA 1737: "
+        f"R$ {fmt(vev['valor_original'],2)} (jan. 2022) × {fmt(vev['indice_destino'],2)} ({vev['data_base_destino']}) "
+        f"÷ {fmt(vev['indice_original'],2)} (jan. 2022) = R$ {fmt(vev['valor_atualizado'],2)}. "
         f"CAPEX R$ {fmt(finance['custo_unitario'],2)}/poste e R$ {fmt(finance['cost_per_km'],2)}/km. "
         f"OPEX anual R$ {fmt(finance['manutencao_anual'],2)}. "
         f"CAPEX inclui a bateria inicial. Reposição futura integral R$ {fmt(finance['replacement_total'],2)} "

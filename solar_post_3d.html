@@ -234,7 +234,7 @@
 
     <!-- HUD Informativo -->
     <div id="hud-info">
-        <h3>🌟 Poste Solar V2 — pré-dimensionamento</h3>
+        <h3 id="equipment-title">🌟 Poste Solar V2 — pré-dimensionamento</h3>
         <div class="hud-line"><span>Poste Cônico:</span> <strong id="hud-height">8,0 m (hipótese)</strong></div>
         <div class="hud-line"><span>Espaçamento exploratório:</span> <strong id="hud-spacing">35 m (hipótese)</strong></div>
         <div class="hud-line"><span>Luminária LED:</span> <strong id="hud-led-pot">40 W (Viária Tipo II)</strong></div>
@@ -368,10 +368,9 @@
             return (arredondado / 100).toFixed(2).replace('.', ',');
         }
         function calcularEnergia() {
-            // Perfil noturno: 4h a 100%, 4h a 80%, 4h a 60%
             const pot = state.ledPotencia * state.luminarias;
-            const consumoLedWh = (4.0 * pot * 1.0) + (4.0 * pot * 0.8) + (4.0 * pot * 0.6);
-            const consumoTelemetriaWh = 2.0 * 24.0; // 48 Wh
+            const consumoLedWh = pot * (state.profileHours ?? 9.6) * (state.loadFactor ?? 1);
+            const consumoTelemetriaWh = (state.auxiliaryW ?? 2) * 24;
             const consumoTotalDiarioWh = consumoLedWh + consumoTelemetriaWh;
 
             // Capacidade entregue ao consumo (DoD 80%, descarga 90%, EOL 80%).
@@ -517,9 +516,26 @@
             const bootNode = document.getElementById('v2-bootstrap');
             if (bootNode) {
                 const boot = JSON.parse(bootNode.textContent);
+                state.profileHours = boot.profile_hours ?? 9.6;
+                state.loadFactor = boot.load_factor ?? 1;
+                state.auxiliaryW = boot.auxiliary_w ?? 2;
                 if ([40, 80, 100, 150, 200].includes(boot.led)) {
                     state.luminarias = Math.max(1, Math.min(4, boot.luminarias || 1));
                     const selector = document.getElementById('select-scenario');
+                    if (boot.modular) {
+                        document.getElementById('equipment-title').textContent = 'Poste Solar V3.1 — modular';
+                        selector.previousElementSibling.textContent = 'Potência V3.1';
+                        const dimensions = Object.values(boot.scenarios);
+                        for (const option of selector.options) {
+                            const [w, wp, wh] = boot.scenarios[option.value];
+                            option.textContent = `${w} W / ${Math.round(wp * state.luminarias)} Wp / ${Math.round(wh * state.luminarias)} Wh`;
+                        }
+                        const pv = document.getElementById('slider-pv');
+                        const battery = document.getElementById('slider-bat');
+                        pv.max = Math.max(Number(pv.max), ...dimensions.map(item => item[1] * state.luminarias));
+                        battery.max = Math.max(Number(battery.max), ...dimensions.map(item => item[2] * state.luminarias));
+                        pv.step = battery.step = '1';
+                    }
                     selector.value = String(boot.led);
                     selector.dispatchEvent(new Event('change'));
                 }
@@ -788,9 +804,11 @@
 
             // Sliders
             document.getElementById('select-scenario').addEventListener('change', (e) => {
-                const cases = {40:[40,240,2500],80:[80,500,4500],100:[100,600,5400],150:[150,900,8000],200:[200,1200,10500]};
-                const [led,pv,bat] = cases[e.target.value];
-                const layout = led === 40 ? 'integrado' : led >= 150 ? 'separado' : 'dois_paineis';
+                const boot = document.getElementById('v2-bootstrap');
+                const fallback = {40:[40,240,2500,'integrado'],80:[80,500,4500,'dois_paineis'],
+                    100:[100,600,5400,'dois_paineis'],150:[150,900,8000,'separado'],200:[200,1200,10500,'separado']};
+                const cases = (boot && JSON.parse(boot.textContent).scenarios) || fallback;
+                const [led,pv,bat,layout] = cases[e.target.value];
                 state.ledPotencia=led; state.painelPotencia=pv*state.luminarias; state.bateriaCapacidade=bat*state.luminarias;
                 state.layout=layout; document.getElementById('select-layout').value=layout;
                 document.getElementById('slider-led').value=led; document.getElementById('slider-pv').value=state.painelPotencia; document.getElementById('slider-bat').value=state.bateriaCapacidade;

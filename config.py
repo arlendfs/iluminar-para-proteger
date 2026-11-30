@@ -9,6 +9,7 @@ import threading
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Optional, Dict, Any
+from solar_v2 import VEV_CURRENT, SOURCE_ZTL8
 
 # =============================================================================
 # CONFIGURAÇÕES GERAIS E DIRETÓRIOS
@@ -275,7 +276,7 @@ CENARIOS_ORCAMENTO = {
         "custo_telemetria": 900.00,
         "contingencia_pct": 0.15,
         "custo_unitario_total": 28288.85,  # (20.699 + 3.000 + 900) * 1.15
-        "fornecedor_referencia": "NeoSolar ZTL8-80 (Cotação Pública Online)",
+        "fornecedor_referencia": "NeoSolar ZTL8-80 (preço anunciado, sem cotação executiva)",
     },
     "cenario_d": {
         "id": "cenario_d",
@@ -391,7 +392,7 @@ SCENARIOS = {
 
 # Custos sociais médios de acidentes no Brasil (IPEA / PRF / ANTT)
 ECONOMIC_VALUES = {
-    "valor_vida_estatistica": 5_787_720.0,      # Custo estatístico por fatalidade (R$ 5,78M)
+    "valor_vida_estatistica": VEV_CURRENT,     # VEV SNTT/LabTrans atualizado pelo IPCA
     "custo_medio_acidente_grave": 90_000.0,     # Custo médio por ferido grave (hospitalização, sequelas)
     "custo_medio_acidente_leve": 25_000.0,      # Custo médio por ferido leve e danos materiais
 }
@@ -683,11 +684,12 @@ REFERENCES = [
         "descricao": "Critérios normativos de iluminância e luminância para classes viárias V1 a V5, controle de ofuscamento e uniformidade longitudinal.",
     },
     {
-        "titulo": "Referência Técnica Comercial — Poste Solar ZTL (NeoSolar)",
-        "instituicao": "NeoSolar Energia (Kits ZTL6-40 / ZTL8-80)",
+        "titulo": "Poste solar ZTROON ZTL8-80: anúncio e especificações",
+        "instituicao": "NeoSolar Energia",
         "ano": 2026,
-        "url": "https://www.neosolar.com.br/loja/poste-solar-ztroon",
-        "descricao": "Cotações públicas e folhas de dados de sistemas solares autônomos integrados em poste de 6m/8m com bateria LiFePO4.",
+        "url": SOURCE_ZTL8,
+        "acesso": "22 nov. 2026",
+        "descricao": "Referência de varejo do kit comercial, com painel de 340 Wp e bateria de 1.144 Wh.",
     },
     {
         "titulo": "Sistema Nacional de Viação (SNV) e Malha Rodoviária Federal",

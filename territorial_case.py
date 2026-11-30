@@ -10,7 +10,6 @@ import gzip
 import json
 import re
 import unicodedata
-from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -213,42 +212,37 @@ def simulate_selected_segments(
     spacing_m: float = DEFAULT_SPACING_M, allow_exploratory_vpl: bool = True,
     hsp: float = 4.5, height_m: float = 8.0, luminaires_per_pole: int = 1,
     pole_layout: str = "unilateral", cost_factor: float = 1.0,
-    assumptions=None, causes=None, years_observed=None,
+    assumptions=None, causes=None, years_observed=None, equipment_options=None,
 ) -> dict:
     """Custos locais sempre; VPL exploratório apenas com amostra suficiente."""
     if selected_segments.empty:
         return {}
-    if scenario_id.startswith("v2_"):
-        from solar_v2 import (SCENARIOS_V2, PRICE_STATUS, PHOTOMETRY_STATUS, REDUCTIONS,
-                              scenario_cost, solar_balance, physical_screen, scenario_label, social_cashflow)
-        if scenario_id not in SCENARIOS_V2:
-            raise ValueError(f"Cenário desconhecido: {scenario_id}")
-        base = SCENARIOS_V2[scenario_id]
-        scenario_v2 = replace(base, led_w=base.led_w * luminaires_per_pole,
-                              battery_wh=base.battery_wh * luminaires_per_pole,
-                              pv_wp=base.pv_wp * luminaires_per_pole, height_m=height_m)
+    from solar_v31 import MODULAR, MODULAR_LABEL, equipment_design, maintenance_unit, scenario_support
+    if scenario_support(scenario_id):
+        from solar_v2 import PHOTOMETRY_STATUS, REDUCTIONS, physical_screen, scenario_label, social_cashflow
         count = len(selected_segments)
         length_m = DEFAULT_COMPRIMENTO_TRECHO_KM * 1000 * count
-        cost = scenario_cost(scenario_v2, DEFAULT_COMPRIMENTO_TRECHO_KM * 1000, spacing_m,
-                             rows=2 if pole_layout == "bilateral" else 1)
+        scenario_v2, energy, cost = equipment_design(scenario_id, length_m=DEFAULT_COMPRIMENTO_TRECHO_KM * 1000,
+            spacing=spacing_m, height=height_m, hsp=hsp, luminaires=luminaires_per_pole,
+            rows=2 if pole_layout == "bilateral" else 1, options=equipment_options)
         posts = cost["posts"] * count
-        energy = solar_balance(scenario_v2.led_w, scenario_v2.battery_wh, scenario_v2.pv_wp, hsp=hsp)
+        maintenance = maintenance_unit(scenario_id, equipment_options)
         years = FINANCIAL_PARAMS["vida_util_anos"]
         replacement_unit = next(item["preco"] for item in cost["components"] if item["componente"] == "bateria_lifepo4")
         result = {
-            "cenario": scenario_label(scenario_id), "cenario_id": scenario_id,
+            "cenario": MODULAR_LABEL if scenario_id == MODULAR else scenario_label(scenario_id), "cenario_id": scenario_id,
             "segmentos": count, "extensao_km": length_m / 1000,
             "espacamento_m": spacing_m, "postes": posts,
             "custo_unitario": cost["unit"] * cost_factor, "capex": cost["unit"] * posts * cost_factor,
-            "manutencao_anual": posts * FINANCIAL_PARAMS["custo_manutencao_anual_por_poste"] * cost_factor,
+            "manutencao_anual": posts * maintenance * cost_factor,
             "reserva_reposicoes_baterias_15_anos": posts * replacement_unit * cost_factor * ((years - 1) // FINANCIAL_PARAMS["intervalo_substituicao_bateria_anos"]),
             "horizonte_anos": years, "taxa_desconto": FINANCIAL_PARAMS["taxa_desconto_anual"],
             "vpl_exploratorio_disponivel": False, "sensibilidade": {},
             "energy_v2": energy, "physical_v2": physical_screen(scenario_v2),
-            "price_status": PRICE_STATUS, "photometry_status": PHOTOMETRY_STATUS,
-            "cost_components": cost["components"], "scenario_v2": scenario_v2,
+            "price_status": cost["status_cotacao"], "photometry_status": PHOTOMETRY_STATUS,
+            "cost_components": cost["components"], "cost_v2": cost, "scenario_v2": scenario_v2,
             "luminaires_per_pole": luminaires_per_pole, "pole_layout": pole_layout,
-            "cost_factor": cost_factor,
+            "cost_factor": cost_factor, "equipment_options": equipment_options or {},
         }
         if assumptions is not None and years_observed:
             from territorial_science import eligible_segment_deaths
@@ -266,7 +260,7 @@ def simulate_selected_segments(
                      **social_cashflow(capex=result["capex"], posts=posts,
                          observed_deaths=deaths, years_observed=years_observed, effect=rate,
                          vev=assumptions.vev, discount=assumptions.discount, years=assumptions.horizon,
-                         maintenance_per_post=FINANCIAL_PARAMS["custo_manutencao_anual_por_poste"] * cost_factor,
+                         maintenance_per_post=maintenance * cost_factor,
                          battery_replacement_per_post=battery_unit,
                          first_replacement=assumptions.first_replacement,
                          replacement_interval=assumptions.replacement_interval, residual=assumptions.residual))
@@ -336,10 +330,14 @@ def municipal_audit_text(data: pd.DataFrame, audit: pd.DataFrame) -> str:
         return "Confronto municipal IBGE indisponível."
     alerts = geographic_alerts(data, audit)
     counts = alerts["IBGE"].value_counts()
-    affected = alerts.loc[alerts["IBGE"].ne("Sem alerta no confronto"), "id"].nunique()
+    affected = alerts.loc[alerts["IBGE"].str.startswith("Confirmado"), "id"].nunique()
+    diag = territorial_diagnostics(audit)
     categories = ". ".join(f"{key}: {value}" for key, value in counts.items() if key != "Sem alerta no confronto")
     return (f"IBGE 2025, base ES carregada: {alerts['id'].nunique()} ocorrências únicas auditadas e {affected} "
-            f"IDs com alerta. {categories}. Resolvido por correção de dados: 0. "
+            f"IDs com incompatibilidade. {categories}. Resolvido por correção de dados: 0. "
+            f"Vila Velha: {diag['rotulo_vila']} rótulos PRF, "
+            f"{diag['rotulo_vila_ponto_fora']} com ponto fora do município e "
+            f"{diag['ponto_vila_rotulo_outro']} pontos internos com outro rótulo. "
             "Confirmado significa incompatibilidade com a malha de referência, sem identificar qual fonte errou. "
             "Pontos válidos são atribuídos pela malha, rótulos sem coordenadas podem entrar nas tabelas e "
             "registros originais ficam preservados.")

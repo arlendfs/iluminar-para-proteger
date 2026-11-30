@@ -235,7 +235,9 @@ def test_c10_conclusao_condicional(report):
     assert "pode ampliar as condições de visibilidade" in text
     assert "atu[a] diretamente na extensão do cone visual" not in text
     assert "não correspondendo a faturamento" in text
-    assert "projetos-piloto" in text
+    normalized = " ".join(text.split())
+    assert "insuficientemente documentada para indicar uma intervenção específica" in normalized
+    assert "O VPL social fundamentado não é estimável" in normalized
 
 
 def test_c11_pdf_visualmente_inspecionavel(report):

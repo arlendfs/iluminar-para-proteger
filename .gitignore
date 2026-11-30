@@ -9,7 +9,8 @@ data/*.xls
 # Relatórios gerados
 reports/*.pdf
 reports/*.docx
-output/pdf/*.pdf
+/output/*.pdf
+/output/pdf/
 output/auditoria/*.csv
 
 # Arquivos temporários

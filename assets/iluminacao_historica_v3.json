@@ -1,0 +1,27 @@
+{
+  "fontes": {
+    "antt23": ["ANTT/Eco101 2023", "https://www.gov.br/antt/pt-br/assuntos/rodovias/concessionarias/lista-de-concessoes/ecovias-capixaba/relatorios/relatorios-de-monitoracao/2023/9-relatorio-de-monitoracao-de-sistema-eletrico-e-de-iluminacao-eco101-2023.pdf", "2023-08-25", "pp. 9, 11–12, 14. Vistorias de 23/07 a 21/08. Resumo anual soma 118 pontos, mas o comparativo diverge na atribuição das categorias por ano. Fichas separadas não localizadas na publicação consultada."],
+    "antt24": ["ANTT/Eco101 2024", "https://www.gov.br/antt/pt-br/assuntos/rodovias/concessionarias/lista-de-concessoes/ecovias-capixaba/relatorios/relatorios-de-monitoracao/2024/rm-iluminacao-11o-ano.pdf", "2024-08-05", "pp. 9, 11–16, 19. A janela de vistoria publicada tem datas invertidas. Relações de pontos monitorados e fora do escopo consultadas; fichas separadas não localizadas."],
+    "antt25": ["ANTT/Ecovias 2025", "https://www.gov.br/antt/pt-br/assuntos/rodovias/concessionarias/lista-de-concessoes/ecovias-capixaba/relatorios/relatorios-de-monitoracao/2025/relatorio_de_monitoracao_do_sistema_eletrico_e_de_iluminacao_da_rodovia.pdf", "2025-08-06", "pp. 9–12, 16. Vistorias de 01/06 a 07/07. Quadro de pontos consultado; fichas separadas não localizadas na publicação consultada."],
+    "cariacica": ["Prefeitura de Cariacica", "https://cariacica.es.gov.br/noticia/ler/83769/secretaria-de-servicos-instala-160-postes-de-iluminacao-em-trecho-da-br-447-que-passa-por-cariacica", "2023-12-21", "Relato oficial de instalação em andamento de 160 postes e 280 luminárias LED em quase 2 km. Sem marcos, pista ou data de energização. Conteúdo indexado; acesso direto retornou 403."],
+    "dnit447": ["DNIT — BR-447", "https://www.gov.br/dnit/pt-br/assuntos/noticias/dnit-libera-vias-e-garante-fluxo-entre-cariacica-e-viana-no-espirito-santo", "2023-07-28", "Liberação de vias laterais entre Cariacica e Viana. Sem equivalência confirmada com os km 12–16 ou informação de energização."],
+    "snv": ["DNIT — Acervo SNV", "https://servicos.dnit.gov.br/dnitcloud/index.php/s/oTpPRmYs5AAdiNr", "2021–2025", "Versões de referência da malha rodoviária. A auditoria usa a versão mensal aplicável quando disponível e preserva divergências conforme o manifesto do projeto."],
+    "gazeta23maio": ["A Gazeta — atropelamento no Seringal, maio de 2023", "https://www.agazeta.com.br/es/policia/ciclista-morre-apos-ser-atropelado-por-carro-na-br-101-0523", "2023-05-14", "Evento de 13/05, 19h15, km 311,8, Vectra e um óbito. A notícia descreve ciclista e aponta Viana; a PRF registra pedestre e Vila Velha. Sem avaliação da iluminação."],
+    "gazeta15": ["A Gazeta — colisão entre carretas", "https://www.agazeta.com.br/agora/br-101-acidente-termina-com-veiculos-incendiados-e-transito-fechado-por-6-horas-0425", "2025-04-16", "Km 313, Vila Velha, um óbito; 22h33 segundo a concessionária e cerca de 22h20 segundo a PRF, citada na reportagem. Colisão traseira segundo a PRF citada. Sem avaliação da iluminação."],
+    "gazeta23": ["A Gazeta — atropelamento no Seringal", "https://www.agazeta.com.br/agora/homem-morre-atropelado-por-carro-ao-tentar-atravessar-a-br-101-0425", "2025-04-24", "Km aproximado 312, entre Vila Velha e Viana, 18h45 e um óbito. Sem avaliação da iluminação."],
+    "eshoje": ["ES Hoje — atropelamento em Capuaba", "https://eshoje.com.br/seguranca/policia/2025/11/idoso-e-atropelado-e-arrastado-por-500-metros-na-estrada-de-capuaba/", "2025-11-22", "BR-447, Vila Velha, cerca de 21h30. Sem km publicado. Candidata à conferência, sem vínculo confirmado."]
+  },
+  "inventario": [
+    {"fonte":"antt24","br":101,"uf":"ES","km_inicio":309.2,"km_fim":309.2,"municipio":"Cariacica","tipo":"Passarela 17","sentido":"NS","conservacao":"Bom","funcionamento":"100%","referencia":"p. 14, ficha 61","classe":"Presença documentada"},
+    {"fonte":"antt24","br":101,"uf":"ES","km_inicio":320.8,"km_fim":320.8,"municipio":"Guarapari","tipo":"Praça 05 e SAU 09","sentido":"NS","conservacao":"Bom","funcionamento":"100%","referencia":"p. 14, ficha 62","classe":"Presença documentada"},
+    {"fonte":"antt25","br":101,"uf":"ES","km_inicio":309.2,"km_fim":309.2,"municipio":"Cariacica","tipo":"Passarela 17","sentido":"NS","conservacao":"Bom","lampadas":7,"lampadas_queimadas":0,"referencia":"p. 11, item 49","classe":"Presença documentada"},
+    {"fonte":"antt25","br":101,"uf":"ES","km_inicio":320.8,"km_fim":320.8,"municipio":"Guarapari","tipo":"Praça 05 e SAU 09","sentido":"NS","conservacao":"Bom","lampadas":85,"lampadas_queimadas":0,"referencia":"p. 11, item 50","classe":"Presença documentada"},
+    {"fonte":"cariacica","br":447,"uf":"ES","municipio":"Cariacica","tipo":"Instalação em andamento","tecnologia":"LED","postes":160,"luminarias":280,"referencia":"Comunicado municipal"}
+  ],
+  "noticias": [
+    {"id":"522842","fonte":"gazeta23maio","data":"2023-05-13","hora":"19:15","br":101,"km":311.8,"mortos":1,"tipo":"atropelamento","divergencia":"Vítima ciclista e município Viana na notícia; pedestre e Vila Velha na PRF."},
+    {"id":"673936","fonte":"gazeta15","data":"2025-04-15","hora":"22:33","br":101,"km":313,"mortos":1,"tipo":"colisao traseira"},
+    {"id":"686927","fonte":"gazeta23","data":"2025-04-23","hora":"18:45","br":101,"km":312,"mortos":1,"tipo":"atropelamento"},
+    {"id":"733538","fonte":"eshoje","data":"2025-11-21","hora":"21:30","br":447,"km":null,"mortos":1,"tipo":"atropelamento"}
+  ]
+}

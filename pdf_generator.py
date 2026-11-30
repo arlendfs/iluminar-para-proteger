@@ -49,6 +49,7 @@ from config import (
     PDF_CONFIG,
     DEFAULT_SPACING_M,
     PHASE_COLORS,
+    log_memory_checkpoint,
 )
 from financial_model import calcular_balanco_energetico_detalhado, calcular_orcamento_cenarios
 from metrics import compute_period_metrics, compute_day_vs_night_comparison
@@ -220,23 +221,26 @@ class ReportGenerator:
         quality_summary: Optional[Dict[str, Any]] = None,
         pessoas_df: Optional[pd.DataFrame] = None,
         veiculos_df: Optional[pd.DataFrame] = None,
+        visibility_settings: Optional[Dict[str, Any]] = None,
     ) -> io.BytesIO:
         """
         Gera o documento PDF estruturado com todas as 15 seções científicas.
         """
         # Valores ausentes são uma categoria de qualidade, nunca a string
         # técnica "nan" nas tabelas entregues ao público.
-        def _public_missing(df: Optional[pd.DataFrame], columns: tuple[str, ...]) -> Optional[pd.DataFrame]:
+        def _public_missing(df: Optional[pd.DataFrame], columns: tuple[str, ...], needed: tuple[str, ...]) -> Optional[pd.DataFrame]:
             if df is None:
                 return None
-            clean = df.copy(deep=False)
+            clean = pd.DataFrame({col: df[col] for col in needed if col in df}, index=df.index, copy=False)
             for col in columns:
                 if col in clean.columns:
-                    clean[col] = clean[col].astype(object).replace(r"(?i)^\s*(nan|none|null|n/a|<na>)\s*$", "Não informado", regex=True).fillna("Não informado")
+                    values = clean[col]
+                    tokens = [value for value in values.dropna().unique()
+                              if isinstance(value, str) and value.strip().casefold() in {"nan", "none", "null", "n/a", "<na>"}]
+                    if tokens or values.hasnans:
+                        clean[col] = values.astype(object).replace(tokens, "Não informado").fillna("Não informado")
             return clean
 
-        pessoas_df = _public_missing(pessoas_df, ("tipo_envolvido", "tipo_veiculo", "faixa_etaria"))
-        veiculos_df = _public_missing(veiculos_df, ("tipo_veiculo",))
         buffer = io.BytesIO()
         doc = SimpleDocTemplate(
             buffer,
@@ -248,6 +252,22 @@ class ReportGenerator:
         )
 
         story = []
+        from historical_lighting import RANKING_TITLE, V2_CONTEXT, V3_CONCLUSION, append_report
+        visibility_blocks = []
+        conclusion = V3_CONCLUSION
+        executive = []
+        if visibility_settings is not None:
+            log_memory_checkpoint("PDF nacional: MPMV e valoração")
+            from xml.sax.saxutils import escape
+            from visibility_v32 import NARRATIVE, report_section
+            executive = report_section(visibility_blocks, filtered_data, causas_df, self.custom_styles["h1"], self.custom_styles["body"],
+                                       settings=visibility_settings, finance=financial_summary, segments=top_segments)
+            conclusion = NARRATIVE
+        log_memory_checkpoint("PDF nacional: auditoria e gráficos")
+        pessoas_df = _public_missing(pessoas_df, ("tipo_envolvido", "tipo_veiculo", "faixa_etaria"),
+            ("id", "pesid", "tipo_envolvido", "tipo_envolvido_limpo", "tipo_veiculo", "id_veiculo", "faixa_etaria",
+             "idade", "idade_limpa", "idade_valida_flag", "mortos", "feridos_graves", "feridos_leves", "ilesos"))
+        veiculos_df = _public_missing(veiculos_df, ("tipo_veiculo",), ("tipo_veiculo", "tipo_veiculo_limpo", "id_veiculo"))
 
         # =====================================================================
         # 1. IDENTIFICAÇÃO DO PROJETO
@@ -325,7 +345,10 @@ class ReportGenerator:
         • <b>Assimetria Dia vs Noite:</b> Os acidentes noturnos concentram <b>{format_pt_br_int(acidentes_not)} ocorrências ({format_pt_br_number(perc_not, 1)}%)</b> e <b>{format_pt_br_int(mortos_not)} mortes</b>, com taxa de <b>{format_pt_br_number(let_not, 2)} óbitos/100 acidentes</b> contra <b>{format_pt_br_number(let_dia, 2)} no diurno</b> (letalidade <b>{format_pt_br_number(fator_let, 2)}x maior</b>).<br/>
         • <b>Cenário exploratório:</b> Redução hipotética de 35% corresponde a CMF 0,65 para o desfecho modelado. Aplicar a mesma redução aos óbitos pressupõe proporcionalidade adicional não comprovada; a estimativa de <b>{format_pt_br_number(vidas_salvas_resumo, 1)} óbitos potencialmente evitáveis/ano</b> não prevê o efeito real.
         """
-        story.append(Paragraph(resumo_p, self.custom_styles["body"]))
+        if executive:
+            story.extend(Paragraph(escape(line), self.custom_styles["body"]) for line in executive)
+        else:
+            story.append(Paragraph(resumo_p, self.custom_styles["body"]))
 
         # =====================================================================
         # 3. METODOLOGIA E AUDITORIA DE DADOS (ESCLARECIMENTO DOS 267 REGISTROS)
@@ -362,6 +385,10 @@ class ReportGenerator:
         - Todas as ocorrências permanecem nas estatísticas gerais. A segmentação exige também BR e UF válidas; sua exclusão pode superar o total sem KM válido.{caso_excepcional_txt}
         """
         story.append(Paragraph(metodologia_p, self.custom_styles["body"]))
+        story.append(Paragraph(
+            "Objetivo da V3: auditar a iluminação histórica e investigar acidentes individualmente no estudo-piloto de Vila Velha. "
+            "São cruzados documentos oficiais, registros PRF, versões SNV e notícias, com checagem de BR, km, pista, sentido e vigência.",
+            self.custom_styles["body"]))
 
         # =====================================================================
         # 4. ANÁLISE TEMPORAL
@@ -505,6 +532,7 @@ class ReportGenerator:
         # =====================================================================
         story.append(Paragraph("6. PERFIL DEMOGRÁFICO DOS ENVOLVIDOS, FROTA VEICULAR E TIPOLOGIA", self.custom_styles["h1"]))
 
+        log_memory_checkpoint("PDF nacional: agregações demográficas")
         p_df = pessoas_df if pessoas_df is not None and not pessoas_df.empty else pd.DataFrame()
         v_df = veiculos_df if veiculos_df is not None and not veiculos_df.empty else pd.DataFrame()
         tbl_env = pd.DataFrame()  # initialise before conditional block — avoids UnboundLocalError when p_df is empty
@@ -548,7 +576,7 @@ class ReportGenerator:
                 story.append(t_env_table)
                 story.append(Spacer(1, 4))
 
-            res_faixa = compute_faixa_etaria_analysis(p_df)
+            res_faixa = compute_faixa_etaria_analysis(p_df, include_age_statistics=False)
             tbl_faixa = res_faixa.get("resumo_faixa_etaria", pd.DataFrame())
             qual_idade = res_faixa.get("metricas_qualidade_idade", {})
 
@@ -630,14 +658,17 @@ class ReportGenerator:
         # elementos ReportLab; liberar as visões de pessoas e veículos antes
         # de montar o documento e carregar o renderizador final.
         del pessoas_df, veiculos_df, p_df, v_df
+        log_memory_checkpoint("PDF nacional: narrativa histórica")
 
         # =====================================================================
         # 7. RANKING DE TRECHOS CRÍTICOS E FÓRMULA DE PONTUAÇÃO
         # =====================================================================
-        story.append(Paragraph("7. RANKING DE TRECHOS CRÍTICOS PARA ILUMINAÇÃO SOLAR", self.custom_styles["h1"]))
+        story.extend(visibility_blocks)
+        visibility_blocks.clear()
+        story.append(Paragraph(f"7. {RANKING_TITLE}", self.custom_styles["h1"]))
 
         formula_desc = """
-        <b>Fórmula de Priorização para Iluminação Solar:</b><br/>
+        <b>Fórmula exploratória de gravidade noturna:</b><br/>
         Os trechos são segmentados em intervalos regulares contínuos de 2,0 km (ex: KM 144,0 a 146,0). O score prioriza a gravidade e a recorrência no período <b>noturno</b>:<br/>
         <code>Score_Solar = (5 × Mortos_not + 3 × FeridosGraves_not + 1 × FeridosLeves_not + 2 × Acidentes_not) × (1 + %Noturno / 100)</code><br/>
         Esta classificação é exploratória: os pesos são heurísticos, sem calibração empírica, e a prioridade muda com as premissas escolhidas. O score mede concentração histórica de sinistros; não comprova ausência de iluminação nem efeito causal de postes solares.
@@ -662,6 +693,7 @@ class ReportGenerator:
             postes_trecho_calc = (v2_preview["cost"]["posts"] if v2_preview else
                                   int(np.ceil((2.0 * 1000.0) / DEFAULT_SPACING_M)))
             inv_padrao_trecho = postes_trecho_calc * custo_un_trecho
+            money_cell = ParagraphStyle("RankingMoney", parent=self.custom_styles["td"], splitLongWords=False)
 
             for i, (_, r) in enumerate(top_segments.head(10).iterrows(), start=1):
                 inv_trecho_val = float(r.get("investimento_trecho", inv_padrao_trecho))
@@ -673,10 +705,10 @@ class ReportGenerator:
                     Paragraph(format_pt_br_int(r.get('feridos_graves_noturno', 0)), self.custom_styles["td"]),
                     Paragraph(f"{format_pt_br_number(float(r.get('score_iluminacao_solar', r.get('score_prioridade', 0))), 1)}", self.custom_styles["td"]),
                     Paragraph(format_pt_br_currency(inv_trecho_val), self.custom_styles["td"]),
-                    Paragraph(format_pt_br_currency(float(r.get("economia_anual_trecho", 0.0))), self.custom_styles["td"]),
+                    Paragraph(format_pt_br_currency(float(r.get("economia_anual_trecho", 0.0))), money_cell),
                 ])
 
-            t_seg = Table(t_trecho_data, colWidths=[0.8*cm, 4.6*cm, 1.4*cm, 1.4*cm, 1.4*cm, 1.6*cm, 2.2*cm, 2.2*cm], repeatRows=1)
+            t_seg = Table(t_trecho_data, colWidths=[0.8*cm, 4.05*cm, 1.4*cm, 1.4*cm, 1.4*cm, 1.6*cm, 2.2*cm, 2.75*cm], repeatRows=1)
             t_seg.setStyle(TableStyle([
                 ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#2c3e50")),
                 ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#dddddd")),
@@ -699,7 +731,7 @@ class ReportGenerator:
             """
             audit_callout = f"""
             <b>Auditoria Metodológica de Ranking e Análise de Sensibilidade a Eventos Excepcionais:</b><br/>
-            • <b>Diferenciação Metodológica:</b> Distingue-se o <i>Ranking de Gravidade Histórica Acumulada</i> (influenciado pelo total de vítimas) da <i>Prioridade de Intervenção Luminotécnica</i> (focada na reatividade à iluminação solar contínua).<br/>
+            • <b>Diferenciação Metodológica:</b> O ranking geral abrange todas as fases do dia. O ranking exploratório de gravidade noturna dá maior peso aos sinistros noturnos.<br/>
             {exceptional_detail}<br/>
             • <b>Análise de Sensibilidade:</b> Redução hipotética de 35% equivale a CMF 0,65 para o desfecho modelado. Sua aplicação proporcional aos óbitos é uma premissa adicional exploratória, não eficácia comprovada para os trechos brasileiros.<br/>
             • <b>Diretriz de Decisão:</b> Eventos reais não devem ser expurgados da série histórica, mas intervenções de engenharia não devem presumir que a iluminação isoladamente evitaria sinistros com múltiplas causas complexas (fadiga extrema, velocidade e colisão frontal múltipla). Recomenda-se ranking de sensibilidade em projetos executivos.
@@ -741,12 +773,19 @@ class ReportGenerator:
         A potência de 40 W é hipótese preliminar. Os requisitos de luminância (cd/m²), iluminância (lux), uniformidade e ofuscamento dependem da classe viária e das condições específicas. A conformidade com a ABNT NBR 5101:2024 requer classificação e estudo fotométrico em DIALux evo ou ferramenta equivalente; não foi demonstrada neste projeto.
         """
         if v2:
-            from solar_v2 import PHOTOMETRY_STATUS, PRICE_STATUS, SOURCE_SUNDATA
+            from territorial_report_dynamic import REPORT_V2_LABEL, REPORT_C_LABEL, equipment_budget_report
+            from solar_v2 import PHOTOMETRY_STATUS, SOURCE_SUNDATA
             sc, energy, physical = v2["scenario"], v2["energy"], v2["physical"]
-            eng_p = (f"<b>Cenário ativo V2 {sc.led_w} W — {v2['label']}:</b> iluminação pública solar autônoma, poste {format_pt_br_number(sc.height_m,1)} m; "
+            label = v2["label"] if v2["scenario_id"] == "v31_modular" else REPORT_V2_LABEL
+            profile_text = (f"Perfil {energy['profile']}; carga auxiliar média "
+                            f"{format_pt_br_number(energy['auxiliary_w'], 1)} W. "
+                            + ("Conversão CA a 90% como hipótese. " if energy["ac"] else "Integração em CC sob validação. ")
+                            if "profile" in energy else
+                            "Perfil de 4 h a 100%, 4 h a 80%, 4 h a 60% e telemetria de 2 W por 24 h. ")
+            eng_p = (f"<b>{label}:</b> iluminação pública solar autônoma, poste {format_pt_br_number(sc.height_m,1)} m; "
                      f"espaçamento {format_pt_br_number(v2['cost']['spacing_m'],0)} m; LED {sc.led_w} W; "
                      f"FV {sc.pv_wp} Wp; bateria LiFePO4 {format_pt_br_number(sc.battery_wh,0)} Wh. "
-                     f"Perfil de 4 h a 100%, 4 h a 80%, 4 h a 60% e telemetria de 2 W por 24 h: "
+                     f"{profile_text}Consumo: "
                      f"{format_pt_br_number(energy['daily_wh'],0)} Wh/dia. "
                      f"Bateria útil BOL/EOL: {format_pt_br_number(energy['useful_bol_wh'],0)}/"
                      f"{format_pt_br_number(energy['useful_eol_wh'],0)} Wh; autonomia sem geração: "
@@ -760,7 +799,7 @@ class ReportGenerator:
                      f"disposição {sc.layout}. Dimensões finais, vento, fundação, acesso de manutenção e compatibilidade elétrica "
                      f"não verificados. {PHOTOMETRY_STATUS}. Classes M1–M6/C0–C5 exigem classificação real da via; "
                      f"luminância, iluminância, uniformidade e ofuscamento não foram calculados. Nenhum arquivo IES/LDT ou "
-                     f"estudo DIALux foi fornecido. HSP por local e mês: {SOURCE_SUNDATA}. {PRICE_STATUS}.")
+                     f"estudo DIALux foi fornecido. HSP por local e mês: {SOURCE_SUNDATA}. {v2['status_cotacao']}.")
         else:
             eng_p = "<b>Cenário histórico 40 W/240 Wp/2.500 Wh (não certificado).</b><br/>" + eng_p
         story.append(Paragraph(eng_p, self.custom_styles["body"]))
@@ -768,7 +807,16 @@ class ReportGenerator:
         # =====================================================================
         # 9. MODELAGEM ORÇAMENTÁRIA MULTI-CENÁRIOS E RETORNO FINANCEIRO
         # =====================================================================
-        story.append(Paragraph("9. MODELAGEM ECONÔMICA V2 E ORÇAMENTOS HISTÓRICOS A–E", self.custom_styles["h1"]))
+        story.append(Paragraph("9. EVOLUÇÃO HISTÓRICA: SIMULAÇÕES V2/V3.1 E ORÇAMENTOS A–E" if executive else
+                               "9. MODELAGEM ECONÔMICA V2 E ORÇAMENTOS HISTÓRICOS A–E", self.custom_styles["h1"]))
+        if executive:
+            story.append(Paragraph("As hipóteses e resultados desta seção reproduzem os modelos anteriores para comparação. "
+                                   "A seleção de desfechos e a valoração vigentes estão na seção V3.2.1.",
+                                   self.custom_styles["body"]))
+        story.append(Paragraph(V2_CONTEXT, self.custom_styles["body"]))
+        if v2 and v2["scenario_id"] == "v31_modular":
+            from solar_v31 import MODULAR_ECONOMICS
+            story.append(Paragraph(MODULAR_ECONOMICS, self.custom_styles["body"]))
         if v2:
             from dataclasses import replace
             from solar_v2 import SCENARIOS_V2, scenario_cost, solar_balance
@@ -796,8 +844,8 @@ class ReportGenerator:
         orc_cen = calcular_orcamento_cenarios(
             top_segments_df=top_segments,
             n_trechos=n_trechos_analisados,
-            comprimento_km=2.0,
-            espacamento_m=espacamento,
+            comprimento_km=v2["cost"]["length_m"] / 1000 if v2 else 2.0,
+            espacamento_m=DEFAULT_SPACING_M if v2 else espacamento,
             anos_base_dados=financial_summary.get("anos_base", 2.0) if financial_summary else 2.0,
         )
         comp_df = orc_cen["comparativo_df"]
@@ -820,7 +868,7 @@ class ReportGenerator:
             pb_c_val = row_c['Payback Simples (anos)']
             pb_c_str = f"{format_pt_br_number(pb_c_val, 2)} ano" if pb_c_val < 1 else f"{format_pt_br_number(pb_c_val, 2)} anos" if pb_c_val < 100 else "> 15 anos"
             t_cen_multi_data.append([
-                Paragraph(str(row_c["Cenário"]), self.custom_styles["td_left"]),
+                Paragraph(REPORT_C_LABEL if v2 and str(row_c["Cenário"]).startswith("Cenário C —") else str(row_c["Cenário"]), self.custom_styles["td_left"]),
                 Paragraph({"estimativa historica": "Estimativa Histórica", "pesquisado comercial": "Pesquisa Comercial", "hipotese conceitual": "Hipótese Conceitual", "hipotese composta": "Hipótese Composta"}.get(str(row_c["Tipo"]).casefold(), str(row_c["Tipo"])), self.custom_styles["td"]),
                 Paragraph(f"{row_c['Altura']} / {row_c['LED']}", self.custom_styles["td"]),
                 Paragraph(format_pt_br_currency(row_c["Custo Unitário (R$)"]), self.custom_styles["td"]),
@@ -839,6 +887,13 @@ class ReportGenerator:
             ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
         ]))
         story.append(t_cen_multi)
+        if v2:
+            history = orc_cen["dimensionamento"]
+            story.append(Paragraph(
+                f"Comparação A–E: hipótese histórica comum de {DEFAULT_SPACING_M:g} m em uma fileira, "
+                f"{history['postes_por_trecho']} postes por segmento e {history['total_postes']} no total. "
+                "Os retornos antigos mantêm o modelo histórico de desfechos e usam o VEV revisado.",
+                self.custom_styles["reference"]))
         story.append(Paragraph("CAPEX e VPL social em R$ milhões; VPL calculado para horizonte de 15 anos.", self.custom_styles["reference"]))
         story.append(Spacer(1, 4))
 
@@ -894,6 +949,7 @@ class ReportGenerator:
                         f"{format_pt_br_number(vev_record['indice_original'],2)} em {vev_record['data_base_original']} e "
                         f"{format_pt_br_number(vev_record['indice_destino'],2)} em {vev_record['data_base_destino']}; "
                         f"VEV atualizado R$ {format_pt_br_number(vev_record['valor_atualizado'],2)}. "
+                        "Fórmula: VEV de janeiro de 2022 × índice do mês de referência ÷ índice de janeiro de 2022. "
                         f"VEV aplicado como premissa editável R$ {format_pt_br_number(social['vev'],2)}. "
                         f"O VEV avalia pequenas reduções de risco populacional; não atribui preço a uma vida individual. "
                         f"Hipótese de efeito {format_pt_br_number(social['effect']*100,0)}% sobre óbitos noturnos históricos "
@@ -912,7 +968,18 @@ class ReportGenerator:
                 f"{row['name']} ({format_pt_br_number(100 * row['effect'], 0)}%): "
                 f"VPL R$ {format_pt_br_number(row['npv'], 2)}" for row in v2["counterfactual"]
             ) + ". A simulação territorial aplica triagem adicional pelos fatores registrados."
+            minimum = social["break_even_effect"]
+            payback = social["discounted_payback_years"]
+            fin_text += (
+                f"<br/>Redução mínima para VPL zero: {format_pt_br_number(minimum * 100,2) + '%' if minimum is not None else 'indisponível'}. "
+                f"Payback social descontado: {format_pt_br_number(payback,2) + ' anos' if payback is not None else 'não atingido'}. "
+                f"Fatalidades evitadas equivalentes em valor presente: {format_pt_br_number(social['break_even_deaths_equivalent'],2)}."
+            )
         story.append(KeepTogether([Paragraph(fin_text, self.custom_styles["body"])]))
+        if v2:
+            equipment_budget_report(story, v2["cost"], v2["cost_factor"], self.custom_styles["body"],
+                scenario_id=v2["scenario_id"], height=v2["scenario"].height_m, luminaires=v2["luminaires_per_pole"],
+                hsp=v2["energy"]["hsp"], options=v2.get("equipment_options", {}))
 
         # Tabela de Cenários de Sensibilidade (Matriz Cenário de Equipamento x Efetividade)
         cen_equip_id = fin.get("cenario_id", "cenario_d")
@@ -923,7 +990,7 @@ class ReportGenerator:
             "cenario_c": "Cenário C — Comercial 8m/80W",
             "cenario_e": "Cenário E — 8m/80W + Bateria Reforçada",
         }
-        cen_equip_nome = f"V2 {v2['scenario'].led_w} W" if v2 else cen_nome_map.get(cen_equip_id, "Cenário D — Compacto 8m/40W (Base)")
+        cen_equip_nome = v2["label"] if v2 else cen_nome_map.get(cen_equip_id, "Cenário D — Compacto 8m/40W (Base)")
         capex_val = float(fin.get("investimento_total", 4000 * 22310.00))
         sensitivity_title = Paragraph(f"<b>Matriz de Sensibilidade de Efetividade (Simulação sob {cen_equip_nome} — CAPEX {format_pt_br_currency(capex_val)}):</b>", self.custom_styles["body"])
         cenarios = fin.get("cenarios", {})
@@ -970,7 +1037,6 @@ class ReportGenerator:
         1. <b>Ausência de Censo Luminotécnico:</b> A PRF não audita a presença física de postes ou nível de iluminância (lux) no boletim de ocorrência;<br/>
         2. <b>Exposição ao Tráfego:</b> Os dados públicos da PRF não registram Volume Médio Diário Anual (VDMA) por quilômetro em toda a malha, impedindo o cálculo de taxa de risco por veículo-quilômetro percorrido;<br/>
         3. <b>Natureza Paramétrica das Finanças:</b> Os valores socioeconômicos são premissas provisórias com fonte e atualização pendentes, não correspondendo a faturamento ou caixa financeiro real.<br/>
-        <b>Conclusão Condicional e Recomendações:</b> Os dados observacionais da PRF evidenciam que os sinistros noturnos e no amanhecer apresentam severidade e letalidade substancialmente superiores às do pleno dia. As simulações físico-econômicas indicam atratividade socioeconômica favorável sob as premissas de projeto adotadas (horizonte de 15 anos, taxa social de desconto de 8% a.a. e custos unitários do Cenário D). Contudo, a efetiva implantação em escala permanece condicionada a validações complementares indispensáveis: (i) realização de censo físico de iluminação artificial existente nos trechos; (ii) estudos computacionais fotométricos por trecho conforme ABNT NBR 5101:2024; (iii) ensaios geotécnicos e dimensionamento estrutural de fundação; (iv) cotações executivas de fornecedores e logística de instalação; e (v) mensuração empírica do VDMA por segmento. Recomenda-se a execução de projetos-piloto controlados nos primeiros trechos do ranking para aferição empírica do Fator de Modificação de Acidentes (CMF) antes de decisões definitivas de investimento.
         """
         if v2:
             disc_p = ("A análise PRF/SNV permanece observacional. O balanço energético V2 é reproduzível, mas HSP local mensal, "
@@ -980,13 +1046,20 @@ class ReportGenerator:
                       "Não houve instalação física, ensaio de campo ou simulação DIALux. A literatura FHWA não prova eficácia "
                       "nos trechos selecionados.")
         story.append(KeepTogether([
-            Paragraph("10. DISCUSSÃO CIENTÍFICA, LIMITAÇÕES E CONCLUSÕES", self.custom_styles["h1"]),
+            Paragraph("10. DISCUSSÃO CIENTÍFICA E LIMITAÇÕES", self.custom_styles["h1"]),
             Paragraph(disc_p, self.custom_styles["body"]),
         ]))
 
-        reference_block = [Paragraph("11. REFERÊNCIAS BIBLIOGRÁFICAS E BASES OFICIAIS", self.custom_styles["h1"])]
+        append_report(story, filtered_data, causas_df, self.custom_styles["h1"], self.custom_styles["body"],
+                      include_empty=visibility_settings is None)
+        story.append(Paragraph("11. CONCLUSÕES", self.custom_styles["h1"]))
+        story.append(Paragraph(conclusion + " As diferenças nacionais de gravidade entre fases do dia são observacionais. "
+                               "Os achados do piloto não se estendem aos segmentos nacionais. "
+                               "Uma decisão de intervenção exige censo físico de iluminação, estudos fotométricos e dados de tráfego (VDMA).",
+                               self.custom_styles["body"]))
+        reference_block = [Paragraph("12. REFERÊNCIAS BIBLIOGRÁFICAS E BASES OFICIAIS", self.custom_styles["h1"])]
         for ref in REFERENCES:
-            ref_str = f"• <b>{ref['titulo']}</b>. {ref['instituicao']}, {ref['ano']}. <link href=\"{ref['url']}\" color=\"#1769aa\">Acesso à fonte</link>. Consultado em: 29 out. 2026."
+            ref_str = f"• {ref['instituicao']}. <b>{ref['titulo']}</b>. {ref['ano']}. <link href=\"{ref['url']}\" color=\"#1769aa\">Disponível em</link>. Acesso em {ref.get('acesso', '29 out. 2026')}."
             reference_block.append(Paragraph(ref_str, self.custom_styles["reference"]))
         if v2:
             reference_block.extend([
@@ -996,6 +1069,7 @@ class ReportGenerator:
             ])
         story.append(KeepTogether(reference_block))
 
+        log_memory_checkpoint("PDF nacional: paginação e links")
         doc.build(story)
         # Carimba sobre cada página com uma biblioteca PDF leve. A mesclagem
         # preserva o conteúdo e os links, inclusive quando tabelas usam recorte.
@@ -1018,8 +1092,10 @@ class ReportGenerator:
             stamp_canvas.save()
             stamp_buffer.seek(0)
             page.merge_page(PdfReader(stamp_buffer).pages[0], over=True)
+            stamp_buffer.close()
         final_pdf = io.BytesIO()
         writer.write(final_pdf)
+        buffer.close()
         final_pdf.seek(0)
         return final_pdf
 
